@@ -1,0 +1,573 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A book edition sold on h1publishing.com",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the book",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "description": "Editorial synopsis and edition notes",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "regularPrice": {
+          "type": "number",
+          "description": "Standard list price in USD"
+        },
+        "offerPrice": {
+          "type": "number",
+          "description": "Current discounted offer price in USD"
+        },
+        "category": {
+          "type": "string",
+          "description": "Editorial category grouping (supports custom categories)",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "images": {
+          "type": "array",
+          "description": "Multiple cover and spread image URLs"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the book is visible in the public storefront"
+        },
+        "author": {
+          "type": "string",
+          "description": "Author or editor name",
+          "maxLength": 120
+        },
+        "isbn": {
+          "type": "string",
+          "description": "ISBN identifier",
+          "maxLength": 40
+        },
+        "format": {
+          "type": "string",
+          "description": "Binding and edition format",
+          "maxLength": 60
+        },
+        "pages": {
+          "type": "integer",
+          "description": "Page count"
+        },
+        "publicationYear": {
+          "type": "integer",
+          "description": "Year of publication"
+        },
+        "publisher": {
+          "type": "string",
+          "description": "Publisher imprint name",
+          "maxLength": 120
+        },
+        "amazonUrl": {
+          "type": "string",
+          "description": "Optional book-specific Amazon link",
+          "maxLength": 600
+        },
+        "secondaryUrl": {
+          "type": "string",
+          "description": "Optional book-specific second retailer link",
+          "maxLength": 600
+        },
+        "showProductionSpecs": {
+          "type": "boolean",
+          "description": "Whether to display the production and archival standards block on the book page"
+        },
+        "productionSpecs": {
+          "type": "array",
+          "description": "Customizable production and archival highlight items for this book (max 6)"
+        },
+        "heroEyebrow": {
+          "type": "string",
+          "description": "Optional custom eyebrow label shown above the title in the book hero",
+          "maxLength": 160
+        },
+        "heroSubtitle": {
+          "type": "string",
+          "description": "Optional shorter hero description shown over the cover background",
+          "maxLength": 600
+        },
+        "heroScrim": {
+          "type": "string",
+          "enum": ["default", "light", "balanced", "deep"],
+          "description": "Optional per-book hero background overlay contrast intensity"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "regularPrice",
+        "offerPrice",
+        "category",
+        "images",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StorefrontSettings": {
+      "title": "StorefrontSettings",
+      "description": "Customizable external buying options (Amazon and secondary retailer) for book hero pages",
+      "type": "object",
+      "properties": {
+        "directBagEnabled": {
+          "type": "boolean",
+          "description": "Whether to show the direct Add to Bag option on book pages"
+        },
+        "amazonEnabled": {
+          "type": "boolean",
+          "description": "Whether to display the Amazon purchase button"
+        },
+        "amazonLabel": {
+          "type": "string",
+          "description": "Button label for the primary external retailer",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amazonUrlTemplate": {
+          "type": "string",
+          "description": "Amazon URL or template supporting {isbn}, {title}, and {author}",
+          "maxLength": 600
+        },
+        "secondaryEnabled": {
+          "type": "boolean",
+          "description": "Whether to display the secondary external purchase button"
+        },
+        "secondaryLabel": {
+          "type": "string",
+          "description": "Button label for the second external retailer",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "secondaryUrlTemplate": {
+          "type": "string",
+          "description": "Secondary retailer URL or template supporting {isbn}, {title}, and {author}",
+          "maxLength": 600
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Public editorial and press contact email shown in the footer and about page",
+          "maxLength": 160
+        },
+        "instagramUrl": {
+          "type": "string",
+          "description": "Instagram profile URL shown in the footer",
+          "maxLength": 600
+        },
+        "twitterUrl": {
+          "type": "string",
+          "description": "X / Twitter profile URL shown in the footer",
+          "maxLength": 600
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "description": "YouTube channel URL shown in the footer",
+          "maxLength": 600
+        },
+        "instagramEnabled": {
+          "type": "boolean",
+          "description": "Whether to show Instagram link publicly"
+        },
+        "twitterEnabled": {
+          "type": "boolean",
+          "description": "Whether to show X / Twitter link publicly"
+        },
+        "youtubeEnabled": {
+          "type": "boolean",
+          "description": "Whether to show YouTube link publicly"
+        },
+        "facebookEnabled": {
+          "type": "boolean",
+          "description": "Whether to show Facebook link publicly"
+        },
+        "facebookUrl": {
+          "type": "string",
+          "description": "Facebook page URL",
+          "maxLength": 600
+        },
+        "linkedinEnabled": {
+          "type": "boolean",
+          "description": "Whether to show LinkedIn link publicly"
+        },
+        "linkedinUrl": {
+          "type": "string",
+          "description": "LinkedIn page URL",
+          "maxLength": 600
+        },
+        "threadsEnabled": {
+          "type": "boolean",
+          "description": "Whether to show Threads link publicly"
+        },
+        "threadsUrl": {
+          "type": "string",
+          "description": "Threads profile URL",
+          "maxLength": 600
+        },
+        "tiktokEnabled": {
+          "type": "boolean",
+          "description": "Whether to show TikTok link publicly"
+        },
+        "tiktokUrl": {
+          "type": "string",
+          "description": "TikTok profile URL",
+          "maxLength": 600
+        },
+        "pinterestEnabled": {
+          "type": "boolean",
+          "description": "Whether to show Pinterest link publicly"
+        },
+        "pinterestUrl": {
+          "type": "string",
+          "description": "Pinterest profile URL",
+          "maxLength": 600
+        },
+        "mastodonEnabled": {
+          "type": "boolean",
+          "description": "Whether to show Mastodon link publicly"
+        },
+        "mastodonUrl": {
+          "type": "string",
+          "description": "Mastodon profile URL",
+          "maxLength": 600
+        },
+        "heroStyle": {
+          "type": "string",
+          "enum": ["editorial", "modal"],
+          "description": "Book hero composition layout style"
+        },
+        "heroScrim": {
+          "type": "string",
+          "enum": ["light", "balanced", "deep"],
+          "description": "Default book hero backdrop scrim darkness"
+        },
+        "heroExploreLabel": {
+          "type": "string",
+          "description": "Primary CTA button label in book hero",
+          "maxLength": 60
+        },
+        "heroExploreAction": {
+          "type": "string",
+          "enum": ["scroll", "modal"],
+          "description": "Behavior when clicking primary CTA in book hero"
+        },
+        "heroShowAuthorBtn": {
+          "type": "boolean",
+          "description": "Whether to show the Meet the Author button in book hero"
+        },
+        "heroAuthorBtnLabel": {
+          "type": "string",
+          "description": "Label for the author profile button in book hero",
+          "maxLength": 60
+        },
+        "heroShowMoreBtn": {
+          "type": "boolean",
+          "description": "Whether to show the More Publications button in book hero"
+        },
+        "heroMoreBtnLabel": {
+          "type": "string",
+          "description": "Label for the all publications button in book hero",
+          "maxLength": 60
+        },
+        "heroShowMeta": {
+          "type": "boolean",
+          "description": "Whether to display genre, year, and publisher line in book hero"
+        },
+        "heroShowDescription": {
+          "type": "boolean",
+          "description": "Whether to display the book synopsis inside the hero"
+        },
+        "carouselBookIds": {
+          "type": "array",
+          "description": "Ordered list of book IDs selected in Admin to display in the home carousel (max 10)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "directBagEnabled",
+        "amazonEnabled",
+        "amazonLabel",
+        "amazonUrlTemplate",
+        "secondaryEnabled",
+        "secondaryLabel",
+        "secondaryUrlTemplate",
+        "updatedAt"
+      ]
+    },
+    "NewsPost": {
+      "title": "NewsPost",
+      "description": "Markdown-formatted book release announcement and press dispatch editable by admins",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Release announcement headline",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "summary": {
+          "type": "string",
+          "description": "Brief summary excerpt for the release index",
+          "maxLength": 400
+        },
+        "markdownContent": {
+          "type": "string",
+          "description": "Full Markdown-formatted release article body",
+          "minLength": 1,
+          "maxLength": 15000
+        },
+        "publishedDate": {
+          "type": "string",
+          "description": "Display publication date (YYYY-MM-DD)",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "coverImage": {
+          "type": "string",
+          "description": "Optional header image URL",
+          "maxLength": 2000
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the release post is publicly visible"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "markdownContent",
+        "publishedDate",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered customer account synced from Google Sign-In",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full name extracted from signed-in Google account",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address extracted from Google account",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "Saved contact phone number",
+          "maxLength": 40
+        },
+        "shippingAddress": {
+          "type": "string",
+          "description": "Saved street shipping address",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "description": "Saved city",
+          "maxLength": 100
+        },
+        "postalCode": {
+          "type": "string",
+          "description": "Saved postal code",
+          "maxLength": 24
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer"],
+          "description": "Base account role; admin elevation is managed separately in /admins"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "fullName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer book order submitted from the shopping cart drawer",
+      "type": "object",
+      "properties": {
+        "customerName": {
+          "type": "string",
+          "description": "Recipient full name",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Recipient email address",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Recipient contact phone",
+          "minLength": 5,
+          "maxLength": 40
+        },
+        "shippingAddress": {
+          "type": "string",
+          "description": "Street delivery address",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "description": "Delivery city",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "postalCode": {
+          "type": "string",
+          "description": "Delivery postal or ZIP code",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "orderNotes": {
+          "type": "string",
+          "description": "Optional delivery or gift inscription note",
+          "maxLength": 400
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered book line items (bounded max 20)"
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Order total amount in USD"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "dispatched", "delivered", "cancelled"],
+          "description": "Fulfillment status"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Authenticated shopper UID"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "shippingAddress",
+        "city",
+        "postalCode",
+        "items",
+        "subtotal",
+        "status",
+        "userId",
+        "createdAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized catalog administrator entry assigned separately from user accounts",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Administrator email address",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Role identifier"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable active book catalog; full read and write restricted to verified administrators."
+    },
+    "/news/{newsId}": {
+      "schema": { "$ref": "#/entities/NewsPost" },
+      "description": "Publicly readable published release announcements in Markdown; creation and editing restricted to verified administrators."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StorefrontSettings" },
+      "description": "Publicly readable storefront buying link configuration; editable only by verified administrators."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User account profile synced from Google login (full name, email, saved delivery preferences); readable by owner or admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer book orders with PII strictly readable only by the owning user or verified administrators."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Separate administrator RBAC membership records assigned by existing admins."
+    }
+  }
+}

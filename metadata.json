@@ -1,0 +1,6 @@
+{
+  "name": "H1 Publishing",
+  "description": "Independent publishing house and curated bookstore at h1publishing.com featuring monographs, literary essays, botanical editions, and fiction.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
