@@ -25,14 +25,17 @@ import {
   AdminRecord,
   BookHeroScrimOption,
   BookProduct,
+  BuyLinkItem,
   CheckoutDetails,
   HeroExploreActionOption,
   HeroScrimOption,
   HeroStyleOption,
+  HomeNewsletterPositionOption,
   NewsPost,
   OrderLineItem,
   OrderRecord,
   ProductionSpecItem,
+  sanitizeBookSlug,
   StorefrontSettings,
   UserAccount,
 } from '../types/store';
@@ -41,10 +44,10 @@ export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
   directBagEnabled: false,
   amazonEnabled: true,
   amazonLabel: 'Buy on Amazon',
-  amazonUrlTemplate: 'https://www.amazon.com/s?k={isbn}',
+  amazonUrlTemplate: '',
   secondaryEnabled: true,
   secondaryLabel: 'Buy on Bookshop.org',
-  secondaryUrlTemplate: 'https://bookshop.org/beta-search?keywords={title}',
+  secondaryUrlTemplate: '',
   contactEmail: 'press@h1publishing.com',
   instagramEnabled: true,
   instagramUrl: 'https://instagram.com/h1publishing',
@@ -71,10 +74,18 @@ export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
   heroShowAuthorBtn: true,
   heroAuthorBtnLabel: 'Meet the Author',
   heroShowMoreBtn: true,
-  heroMoreBtnLabel: 'More Publications',
+  heroMoreBtnLabel: 'Buy Book',
   heroShowMeta: true,
   heroShowDescription: true,
   carouselBookIds: [],
+  homeCategoryOrder: [],
+  homeNewsletterEnabled: true,
+  homeNewsletterEyebrow: 'Press Dispatch',
+  homeNewsletterTitle: '',
+  homeNewsletterDescription: '',
+  homeNewsletterCtaLabel: 'Read Dispatch',
+  homeNewsletterNewsId: '',
+  homeNewsletterPosition: 'top',
 };
 
 function toIsoString(val: unknown): string | undefined {
@@ -95,6 +106,18 @@ function mapProductionSpecs(raw: unknown): ProductionSpecItem[] | undefined {
       detail: String(entry.detail ?? '').trim().slice(0, 400),
     }))
     .filter((entry) => entry.title.length > 0 || entry.detail.length > 0);
+}
+
+function mapBuyLinks(raw: unknown): BuyLinkItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
+    .slice(0, 6)
+    .map((entry) => ({
+      label: String(entry.label ?? '').trim().slice(0, 80),
+      url: String(entry.url ?? '').trim().slice(0, 600),
+    }))
+    .filter((entry) => entry.label.length > 0 && entry.url.length > 0);
 }
 
 function mapBookHeroScrim(raw: unknown): BookHeroScrimOption | undefined {
@@ -123,12 +146,27 @@ function mapProductDoc(id: string, data: Record<string, unknown>): BookProduct {
     publisher: typeof data.publisher === 'string' ? data.publisher : undefined,
     amazonUrl: typeof data.amazonUrl === 'string' ? data.amazonUrl : undefined,
     secondaryUrl: typeof data.secondaryUrl === 'string' ? data.secondaryUrl : undefined,
+    buyLinks: mapBuyLinks(data.buyLinks),
     showProductionSpecs:
       typeof data.showProductionSpecs === 'boolean' ? data.showProductionSpecs : undefined,
     productionSpecs: mapProductionSpecs(data.productionSpecs),
     heroEyebrow: typeof data.heroEyebrow === 'string' ? data.heroEyebrow : undefined,
+    heroTagline: typeof data.heroTagline === 'string' ? data.heroTagline : undefined,
     heroSubtitle: typeof data.heroSubtitle === 'string' ? data.heroSubtitle : undefined,
     heroScrim: mapBookHeroScrim(data.heroScrim),
+    heroBackgroundImage:
+      typeof data.heroBackgroundImage === 'string' && data.heroBackgroundImage.trim()
+        ? data.heroBackgroundImage.trim()
+        : undefined,
+    heroPageImage:
+      typeof data.heroPageImage === 'string' && data.heroPageImage.trim()
+        ? data.heroPageImage.trim()
+        : undefined,
+    heroCoverImage:
+      typeof data.heroCoverImage === 'string' && data.heroCoverImage.trim()
+        ? data.heroCoverImage.trim()
+        : undefined,
+    slug: typeof data.slug === 'string' && data.slug.trim() ? data.slug.trim() : undefined,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -347,11 +385,17 @@ export interface ProductInput {
   publisher?: string;
   amazonUrl?: string;
   secondaryUrl?: string;
+  buyLinks?: BuyLinkItem[];
   showProductionSpecs?: boolean;
   productionSpecs?: ProductionSpecItem[];
   heroEyebrow?: string;
+  heroTagline?: string;
   heroSubtitle?: string;
   heroScrim?: BookHeroScrimOption;
+  heroBackgroundImage?: string;
+  heroPageImage?: string;
+  heroCoverImage?: string;
+  slug?: string;
 }
 
 function buildValidatedPayload(input: ProductInput) {
@@ -421,6 +465,15 @@ function buildValidatedPayload(input: ProductInput) {
   if (input.secondaryUrl && input.secondaryUrl.trim()) {
     payload.secondaryUrl = input.secondaryUrl.trim().slice(0, 600);
   }
+  if (input.buyLinks !== undefined) {
+    payload.buyLinks = input.buyLinks
+      .slice(0, 6)
+      .map((item) => ({
+        label: String(item.label ?? '').trim().slice(0, 80),
+        url: String(item.url ?? '').trim().slice(0, 600),
+      }))
+      .filter((item) => item.label.length > 0 && item.url.length > 0);
+  }
   if (input.showProductionSpecs !== undefined) {
     payload.showProductionSpecs = Boolean(input.showProductionSpecs);
   }
@@ -436,6 +489,9 @@ function buildValidatedPayload(input: ProductInput) {
   if (input.heroEyebrow && input.heroEyebrow.trim()) {
     payload.heroEyebrow = input.heroEyebrow.trim().slice(0, 160);
   }
+  if (input.heroTagline && input.heroTagline.trim()) {
+    payload.heroTagline = input.heroTagline.trim().slice(0, 240);
+  }
   if (input.heroSubtitle && input.heroSubtitle.trim()) {
     payload.heroSubtitle = input.heroSubtitle.trim().slice(0, 600);
   }
@@ -447,12 +503,27 @@ function buildValidatedPayload(input: ProductInput) {
   ) {
     payload.heroScrim = input.heroScrim;
   }
+  if (input.heroBackgroundImage && input.heroBackgroundImage.trim()) {
+    payload.heroBackgroundImage = input.heroBackgroundImage.trim().slice(0, 2000);
+  }
+  if (input.heroPageImage && input.heroPageImage.trim()) {
+    payload.heroPageImage = input.heroPageImage.trim().slice(0, 2000);
+  }
+  if (input.heroCoverImage && input.heroCoverImage.trim()) {
+    payload.heroCoverImage = input.heroCoverImage.trim().slice(0, 2000);
+  }
+  if (input.slug) {
+    const cleanSlug = sanitizeBookSlug(input.slug);
+    if (cleanSlug) {
+      payload.slug = cleanSlug;
+    }
+  }
 
   return payload;
 }
 
 export async function createProduct(input: ProductInput): Promise<BookProduct> {
-  const id = sanitizeId(input.title);
+  const id = sanitizeId(input.slug || input.title);
   const path = `products/${id}`;
   const validated = buildValidatedPayload(input);
   const payload = {
@@ -472,6 +543,7 @@ export async function createProduct(input: ProductInput): Promise<BookProduct> {
       regularPrice: Number(validated.regularPrice),
       offerPrice: Number(validated.offerPrice),
       images: validated.images as string[],
+      slug: typeof validated.slug === 'string' ? validated.slug : undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -535,6 +607,10 @@ function parseHeroScrim(raw: unknown): HeroScrimOption {
 
 function parseHeroExploreAction(raw: unknown): HeroExploreActionOption {
   return raw === 'modal' ? 'modal' : 'scroll';
+}
+
+function parseHomeNewsletterPosition(raw: unknown): HomeNewsletterPositionOption {
+  return raw === 'bottom' ? 'bottom' : 'top';
 }
 
 export async function fetchStorefrontSettings(): Promise<StorefrontSettings> {
@@ -687,6 +763,40 @@ export async function fetchStorefrontSettings(): Promise<StorefrontSettings> {
             .filter(Boolean)
             .slice(0, 10)
         : DEFAULT_STOREFRONT_SETTINGS.carouselBookIds,
+      homeCategoryOrder: Array.isArray(data.homeCategoryOrder)
+        ? Array.from(
+            new Set(
+              data.homeCategoryOrder
+                .map((cat) => String(cat ?? '').trim().slice(0, 80))
+                .filter(Boolean)
+            )
+          ).slice(0, 25)
+        : DEFAULT_STOREFRONT_SETTINGS.homeCategoryOrder,
+      homeNewsletterEnabled:
+        typeof data.homeNewsletterEnabled === 'boolean'
+          ? data.homeNewsletterEnabled
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterEnabled,
+      homeNewsletterEyebrow:
+        typeof data.homeNewsletterEyebrow === 'string'
+          ? data.homeNewsletterEyebrow.slice(0, 80)
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterEyebrow,
+      homeNewsletterTitle:
+        typeof data.homeNewsletterTitle === 'string'
+          ? data.homeNewsletterTitle.slice(0, 160)
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterTitle,
+      homeNewsletterDescription:
+        typeof data.homeNewsletterDescription === 'string'
+          ? data.homeNewsletterDescription.slice(0, 400)
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterDescription,
+      homeNewsletterCtaLabel:
+        typeof data.homeNewsletterCtaLabel === 'string' && data.homeNewsletterCtaLabel.trim()
+          ? data.homeNewsletterCtaLabel.slice(0, 60)
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterCtaLabel,
+      homeNewsletterNewsId:
+        typeof data.homeNewsletterNewsId === 'string'
+          ? data.homeNewsletterNewsId.trim().slice(0, 128)
+          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterNewsId,
+      homeNewsletterPosition: parseHomeNewsletterPosition(data.homeNewsletterPosition),
       updatedAt: toIsoString(data.updatedAt),
     };
   } catch {
@@ -706,6 +816,16 @@ export async function saveStorefrontSettings(
             .filter(Boolean)
         )
       ).slice(0, 10)
+    : [];
+
+  const cleanCategoryOrder = Array.isArray(input.homeCategoryOrder)
+    ? Array.from(
+        new Set(
+          input.homeCategoryOrder
+            .map((cat) => String(cat ?? '').trim().slice(0, 80))
+            .filter(Boolean)
+        )
+      ).slice(0, 25)
     : [];
 
   const payload = {
@@ -742,10 +862,20 @@ export async function saveStorefrontSettings(
     heroShowAuthorBtn: Boolean(input.heroShowAuthorBtn),
     heroAuthorBtnLabel: (input.heroAuthorBtnLabel.trim() || 'Meet the Author').slice(0, 60),
     heroShowMoreBtn: Boolean(input.heroShowMoreBtn),
-    heroMoreBtnLabel: (input.heroMoreBtnLabel.trim() || 'More Publications').slice(0, 60),
+    heroMoreBtnLabel: (input.heroMoreBtnLabel.trim() || 'Buy Book').slice(0, 60),
     heroShowMeta: Boolean(input.heroShowMeta),
     heroShowDescription: Boolean(input.heroShowDescription),
     carouselBookIds: cleanCarouselIds,
+    homeCategoryOrder: cleanCategoryOrder,
+    homeNewsletterEnabled: Boolean(input.homeNewsletterEnabled),
+    homeNewsletterEyebrow: (input.homeNewsletterEyebrow ?? '').trim().slice(0, 80),
+    homeNewsletterTitle: (input.homeNewsletterTitle ?? '').trim().slice(0, 160),
+    homeNewsletterDescription: (input.homeNewsletterDescription ?? '').trim().slice(0, 400),
+    homeNewsletterCtaLabel: (
+      (input.homeNewsletterCtaLabel ?? '').trim() || 'Read Dispatch'
+    ).slice(0, 60),
+    homeNewsletterNewsId: (input.homeNewsletterNewsId ?? '').trim().slice(0, 128),
+    homeNewsletterPosition: parseHomeNewsletterPosition(input.homeNewsletterPosition),
     updatedAt: serverTimestamp(),
   };
 
@@ -789,6 +919,14 @@ export async function saveStorefrontSettings(
       heroShowMeta: payload.heroShowMeta,
       heroShowDescription: payload.heroShowDescription,
       carouselBookIds: payload.carouselBookIds,
+      homeCategoryOrder: payload.homeCategoryOrder,
+      homeNewsletterEnabled: payload.homeNewsletterEnabled,
+      homeNewsletterEyebrow: payload.homeNewsletterEyebrow,
+      homeNewsletterTitle: payload.homeNewsletterTitle,
+      homeNewsletterDescription: payload.homeNewsletterDescription,
+      homeNewsletterCtaLabel: payload.homeNewsletterCtaLabel,
+      homeNewsletterNewsId: payload.homeNewsletterNewsId,
+      homeNewsletterPosition: payload.homeNewsletterPosition,
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {

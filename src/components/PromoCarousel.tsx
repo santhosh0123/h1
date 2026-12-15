@@ -115,12 +115,9 @@ export const PromoCarousel: React.FC<PromoCarouselProps> = ({
                 <p className="text-[11px] sm:text-sm font-medium text-[#E5E1D8] mb-1.5 sm:mb-2 tracking-wide">
                   {slide.eyebrow}
                 </p>
-                <h1 className="font-serif text-2xl sm:text-4xl lg:text-5xl font-semibold tracking-tight leading-[1.12] mb-2 sm:mb-3">
+                <h1 className="font-serif text-2xl sm:text-4xl lg:text-5xl font-semibold tracking-tight leading-[1.12] mb-4 sm:mb-5">
                   {slide.headline}
                 </h1>
-                <p className="text-xs sm:text-base text-[#E5E1D8] max-w-xl leading-relaxed mb-4 sm:mb-5 line-clamp-2 sm:line-clamp-none">
-                  {slide.subtitle}
-                </p>
                 <div>
                   <button
                     type="button"

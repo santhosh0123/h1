@@ -3,6 +3,11 @@ export interface ProductionSpecItem {
   detail: string;
 }
 
+export interface BuyLinkItem {
+  label: string;
+  url: string;
+}
+
 export const DEFAULT_PRODUCTION_SPECS: ProductionSpecItem[] = [
   {
     title: 'Smyth-Sewn Archival Binding',
@@ -48,14 +53,22 @@ export interface BookProduct {
   publisher?: string;
   amazonUrl?: string;
   secondaryUrl?: string;
+  buyLinks?: BuyLinkItem[];
   showProductionSpecs?: boolean;
   productionSpecs?: ProductionSpecItem[];
   heroEyebrow?: string;
+  heroTagline?: string;
   heroSubtitle?: string;
   heroScrim?: BookHeroScrimOption;
+  heroBackgroundImage?: string;
+  heroPageImage?: string;
+  heroCoverImage?: string;
+  slug?: string;
   createdAt?: string;
   updatedAt?: string;
 }
+
+export type HomeNewsletterPositionOption = 'top' | 'bottom';
 
 export interface StorefrontSettings {
   directBagEnabled: boolean;
@@ -95,6 +108,14 @@ export interface StorefrontSettings {
   heroShowMeta: boolean;
   heroShowDescription: boolean;
   carouselBookIds: string[];
+  homeCategoryOrder: string[];
+  homeNewsletterEnabled: boolean;
+  homeNewsletterEyebrow: string;
+  homeNewsletterTitle: string;
+  homeNewsletterDescription: string;
+  homeNewsletterCtaLabel: string;
+  homeNewsletterNewsId: string;
+  homeNewsletterPosition: HomeNewsletterPositionOption;
   updatedAt?: string;
 }
 
@@ -209,15 +230,31 @@ export type AppView =
   | 'account'
   | 'admin';
 
+export function sanitizeBookSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 160);
+}
+
+export function extractAsciiBookSlug(title: string): string {
+  return sanitizeBookSlug(title);
+}
+
 export function slugifyBookTitle(title: string): string {
-  return (
-    title
-      .toLowerCase()
-      .trim()
-      .replace(/['’]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'edition'
-  );
+  return extractAsciiBookSlug(title) || 'edition';
+}
+
+export function getBookSlug(book: Pick<BookProduct, 'id' | 'title' | 'slug'>): string {
+  const custom = book.slug ? sanitizeBookSlug(book.slug) : '';
+  if (custom) return custom;
+  const fromTitle = extractAsciiBookSlug(book.title);
+  if (fromTitle) return fromTitle;
+  return sanitizeBookSlug(book.id) || book.id;
 }
 
 export function slugifyAuthorName(name: string): string {

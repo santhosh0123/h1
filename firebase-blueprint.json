@@ -90,6 +90,11 @@
           "description": "Optional custom eyebrow label shown above the title in the book hero",
           "maxLength": 160
         },
+        "heroTagline": {
+          "type": "string",
+          "description": "Optional editorial tagline shown after the author name and before the short description in the book hero",
+          "maxLength": 240
+        },
         "heroSubtitle": {
           "type": "string",
           "description": "Optional shorter hero description shown over the cover background",
@@ -99,6 +104,30 @@
           "type": "string",
           "enum": ["default", "light", "balanced", "deep"],
           "description": "Optional per-book hero background overlay contrast intensity"
+        },
+        "heroBackgroundImage": {
+          "type": "string",
+          "description": "Optional full-bleed hero scene background image URL",
+          "maxLength": 2000
+        },
+        "heroPageImage": {
+          "type": "string",
+          "description": "Optional transparent-background open book page image URL displayed in the hero stage",
+          "maxLength": 2000
+        },
+        "heroCoverImage": {
+          "type": "string",
+          "description": "Optional transparent-background standing book cover image URL displayed in the hero stage",
+          "maxLength": 2000
+        },
+        "buyLinks": {
+          "type": "array",
+          "description": "Optional per-book custom buyable retailer links (label and URL, max 6)"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Custom URL slug for /books/{slug}, supporting English and non-English book titles",
+          "maxLength": 160
         },
         "createdAt": {
           "type": "string",
@@ -298,6 +327,44 @@
         "carouselBookIds": {
           "type": "array",
           "description": "Ordered list of book IDs selected in Admin to display in the home carousel (max 10)"
+        },
+        "homeCategoryOrder": {
+          "type": "array",
+          "description": "Custom display order of book categories on the homepage (max 25)"
+        },
+        "homeNewsletterEnabled": {
+          "type": "boolean",
+          "description": "Whether to display the customizable newsletter/news spotlight segment on the homepage"
+        },
+        "homeNewsletterEyebrow": {
+          "type": "string",
+          "description": "Optional eyebrow kicker for the homepage newsletter segment",
+          "maxLength": 80
+        },
+        "homeNewsletterTitle": {
+          "type": "string",
+          "description": "Optional headline override for the homepage newsletter segment",
+          "maxLength": 160
+        },
+        "homeNewsletterDescription": {
+          "type": "string",
+          "description": "Optional description override for the homepage newsletter segment",
+          "maxLength": 400
+        },
+        "homeNewsletterCtaLabel": {
+          "type": "string",
+          "description": "Button label for the homepage newsletter segment",
+          "maxLength": 60
+        },
+        "homeNewsletterNewsId": {
+          "type": "string",
+          "description": "Selected NewsPost ID targeted by the homepage newsletter segment (empty for latest)",
+          "maxLength": 128
+        },
+        "homeNewsletterPosition": {
+          "type": "string",
+          "enum": ["top", "bottom"],
+          "description": "Placement of the homepage newsletter segment relative to book categories"
         },
         "updatedAt": {
           "type": "string",

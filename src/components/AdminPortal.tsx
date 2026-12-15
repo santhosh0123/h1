@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Check,
   Database,
   Edit3,
   Eye,
   EyeOff,
+  Globe,
   ImagePlus,
   LayoutGrid,
   LogOut,
@@ -16,12 +19,14 @@ import {
   Settings as SettingsIcon,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
 import { STUDIO_IMAGE_PRESETS } from '../data/catalogSeed';
-import { isBootstrappedAdminEmail } from '../lib/firebase';
+import { isBootstrappedAdminEmail, uploadBookCoverImage } from '../lib/firebase';
 import {
   assignAdminRole,
   createNewsPost,
@@ -41,13 +46,17 @@ import {
   AdminRecord,
   BookHeroScrimOption,
   BookProduct,
+  BuyLinkItem,
   DEFAULT_CATEGORIES,
   DEFAULT_PRODUCTION_SPECS,
+  extractAsciiBookSlug,
+  getBookSlug,
   HeroExploreActionOption,
   HeroScrimOption,
   HeroStyleOption,
   NewsPost,
   ProductionSpecItem,
+  sanitizeBookSlug,
   StorefrontSettings,
   UserAccount,
 } from '../types/store';
@@ -76,6 +85,7 @@ interface AdminPortalProps {
 
 interface ProductFormState {
   title: string;
+  slug: string;
   description: string;
   regularPriceStr: string;
   offerPriceStr: string;
@@ -90,20 +100,26 @@ interface ProductFormState {
   publisher: string;
   amazonUrl: string;
   secondaryUrl: string;
+  buyLinks: BuyLinkItem[];
   showProductionSpecs: boolean;
   productionSpecs: ProductionSpecItem[];
   heroEyebrow: string;
+  heroTagline: string;
   heroSubtitle: string;
   heroScrim: BookHeroScrimOption;
+  heroBackgroundImage: string;
+  heroPageImage: string;
+  heroCoverImage: string;
 }
 
 const EMPTY_FORM_STATE: ProductFormState = {
   title: '',
+  slug: '',
   description: '',
   regularPriceStr: '48',
   offerPriceStr: '38',
   category: DEFAULT_CATEGORIES[0],
-  images: [STUDIO_IMAGE_PRESETS[0].url],
+  images: [],
   isActive: true,
   author: '',
   isbn: '',
@@ -113,11 +129,16 @@ const EMPTY_FORM_STATE: ProductFormState = {
   publisher: 'h1 Publishing',
   amazonUrl: '',
   secondaryUrl: '',
+  buyLinks: [],
   showProductionSpecs: true,
   productionSpecs: DEFAULT_PRODUCTION_SPECS.map((item) => ({ ...item })),
   heroEyebrow: '',
+  heroTagline: '',
   heroSubtitle: '',
   heroScrim: 'default',
+  heroBackgroundImage: '',
+  heroPageImage: '',
+  heroCoverImage: '',
 };
 
 function formatErrorMessage(err: unknown, fallback: string): string {
@@ -179,7 +200,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM_STATE);
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [newImageUrl, setNewImageUrl] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingHeroSlot, setUploadingHeroSlot] = useState<'background' | 'page' | 'cover' | null>(null);
+  const [previewSurface, setPreviewSurface] = useState<'homepage' | 'hero'>('homepage');
+  const coverFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const heroBgInputRef = React.useRef<HTMLInputElement | null>(null);
+  const heroPageInputRef = React.useRef<HTMLInputElement | null>(null);
+  const heroCoverInputRef = React.useRef<HTMLInputElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -207,7 +236,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [carouselDraftIds, setCarouselDraftIds] = useState<string[]>(
     storefrontSettings.carouselBookIds || []
   );
-  const [savingCarousel, setSavingCarousel] = useState(false);
+  const [savingAll, setSavingAll] = useState(false);
 
   const [settingsForm, setSettingsForm] = useState<Omit<StorefrontSettings, 'updatedAt'>>({
     directBagEnabled: false,
@@ -243,12 +272,80 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     heroShowAuthorBtn: storefrontSettings.heroShowAuthorBtn,
     heroAuthorBtnLabel: storefrontSettings.heroAuthorBtnLabel,
     heroShowMoreBtn: storefrontSettings.heroShowMoreBtn,
-    heroMoreBtnLabel: storefrontSettings.heroMoreBtnLabel,
+    heroMoreBtnLabel:
+      !storefrontSettings.heroMoreBtnLabel ||
+      storefrontSettings.heroMoreBtnLabel === 'More Publications'
+        ? 'Buy Book'
+        : storefrontSettings.heroMoreBtnLabel,
     heroShowMeta: storefrontSettings.heroShowMeta,
     heroShowDescription: storefrontSettings.heroShowDescription,
     carouselBookIds: storefrontSettings.carouselBookIds || [],
+    homeCategoryOrder: storefrontSettings.homeCategoryOrder || [],
+    homeNewsletterEnabled: storefrontSettings.homeNewsletterEnabled,
+    homeNewsletterEyebrow: storefrontSettings.homeNewsletterEyebrow,
+    homeNewsletterTitle: storefrontSettings.homeNewsletterTitle,
+    homeNewsletterDescription: storefrontSettings.homeNewsletterDescription,
+    homeNewsletterCtaLabel: storefrontSettings.homeNewsletterCtaLabel,
+    homeNewsletterNewsId: storefrontSettings.homeNewsletterNewsId,
+    homeNewsletterPosition: storefrontSettings.homeNewsletterPosition,
   });
-  const [savingSettings, setSavingSettings] = useState(false);
+
+  const hasUnsavedStorefrontChanges = useMemo(() => {
+    const savedCarousel = JSON.stringify(storefrontSettings.carouselBookIds || []);
+    const draftCarousel = JSON.stringify(carouselDraftIds || []);
+    if (savedCarousel !== draftCarousel) return true;
+
+    const savedOrder = JSON.stringify(storefrontSettings.homeCategoryOrder || []);
+    const draftOrder = JSON.stringify(settingsForm.homeCategoryOrder || []);
+    if (savedOrder !== draftOrder) return true;
+
+    const compareKeys: Array<keyof Omit<StorefrontSettings, 'updatedAt' | 'carouselBookIds' | 'homeCategoryOrder'>> = [
+      'amazonEnabled',
+      'amazonLabel',
+      'amazonUrlTemplate',
+      'secondaryEnabled',
+      'secondaryLabel',
+      'secondaryUrlTemplate',
+      'contactEmail',
+      'instagramEnabled',
+      'instagramUrl',
+      'twitterEnabled',
+      'twitterUrl',
+      'youtubeEnabled',
+      'youtubeUrl',
+      'facebookEnabled',
+      'facebookUrl',
+      'linkedinEnabled',
+      'linkedinUrl',
+      'threadsEnabled',
+      'threadsUrl',
+      'tiktokEnabled',
+      'tiktokUrl',
+      'pinterestEnabled',
+      'pinterestUrl',
+      'mastodonEnabled',
+      'mastodonUrl',
+      'heroStyle',
+      'heroScrim',
+      'heroExploreLabel',
+      'heroExploreAction',
+      'heroShowAuthorBtn',
+      'heroAuthorBtnLabel',
+      'heroShowMoreBtn',
+      'heroMoreBtnLabel',
+      'heroShowMeta',
+      'heroShowDescription',
+      'homeNewsletterEnabled',
+      'homeNewsletterEyebrow',
+      'homeNewsletterTitle',
+      'homeNewsletterDescription',
+      'homeNewsletterCtaLabel',
+      'homeNewsletterNewsId',
+      'homeNewsletterPosition',
+    ];
+
+    return compareKeys.some((key) => settingsForm[key] !== storefrontSettings[key]);
+  }, [settingsForm, carouselDraftIds, storefrontSettings]);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -290,10 +387,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       heroShowAuthorBtn: storefrontSettings.heroShowAuthorBtn,
       heroAuthorBtnLabel: storefrontSettings.heroAuthorBtnLabel,
       heroShowMoreBtn: storefrontSettings.heroShowMoreBtn,
-      heroMoreBtnLabel: storefrontSettings.heroMoreBtnLabel,
+      heroMoreBtnLabel:
+        !storefrontSettings.heroMoreBtnLabel ||
+        storefrontSettings.heroMoreBtnLabel === 'More Publications'
+          ? 'Buy Book'
+          : storefrontSettings.heroMoreBtnLabel,
       heroShowMeta: storefrontSettings.heroShowMeta,
       heroShowDescription: storefrontSettings.heroShowDescription,
       carouselBookIds: storefrontSettings.carouselBookIds || [],
+      homeCategoryOrder: storefrontSettings.homeCategoryOrder || [],
+      homeNewsletterEnabled: storefrontSettings.homeNewsletterEnabled,
+      homeNewsletterEyebrow: storefrontSettings.homeNewsletterEyebrow,
+      homeNewsletterTitle: storefrontSettings.homeNewsletterTitle,
+      homeNewsletterDescription: storefrontSettings.homeNewsletterDescription,
+      homeNewsletterCtaLabel: storefrontSettings.homeNewsletterCtaLabel,
+      homeNewsletterNewsId: storefrontSettings.homeNewsletterNewsId,
+      homeNewsletterPosition: storefrontSettings.homeNewsletterPosition,
     });
   }, [storefrontSettings]);
 
@@ -306,6 +415,49 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
     return Array.from(set);
   }, [products]);
+
+  const orderedHomeCategories = useMemo(() => {
+    const categoryCounts = new Map<string, { label: string; active: number; total: number }>();
+    for (const p of products) {
+      const raw = (p.category || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      const existing = categoryCounts.get(key);
+      if (existing) {
+        existing.total += 1;
+        if (p.isActive) existing.active += 1;
+      } else {
+        categoryCounts.set(key, {
+          label: raw,
+          active: p.isActive ? 1 : 0,
+          total: 1,
+        });
+      }
+    }
+    if (categoryCounts.size === 0) {
+      for (const cat of DEFAULT_CATEGORIES) {
+        categoryCounts.set(cat.toLowerCase(), { label: cat, active: 0, total: 0 });
+      }
+    }
+    const allEntries = Array.from(categoryCounts.values());
+    const order = settingsForm.homeCategoryOrder || [];
+    if (order.length === 0) return allEntries;
+
+    const rank = new Map<string, number>();
+    order.forEach((c, idx) => {
+      const key = c.trim().toLowerCase();
+      if (key && !rank.has(key)) rank.set(key, idx);
+    });
+
+    return allEntries.sort((a, b) => {
+      const ra = rank.get(a.label.toLowerCase());
+      const rb = rank.get(b.label.toLowerCase());
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+  }, [products, settingsForm.homeCategoryOrder]);
 
   const loadUsersAndAdmins = async () => {
     setUsersLoading(true);
@@ -370,7 +522,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const openCreateForm = () => {
     setEditingId(null);
-    setForm(EMPTY_FORM_STATE);
+    setSlugManuallyEdited(false);
+    setPreviewSurface('homepage');
+    setForm({
+      ...EMPTY_FORM_STATE,
+      images: [],
+      buyLinks: [],
+      productionSpecs: DEFAULT_PRODUCTION_SPECS.map((item) => ({ ...item })),
+    });
     setNewImageUrl('');
     setErrorMsg(null);
     setActiveTab('catalog');
@@ -379,13 +538,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const openEditForm = (book: BookProduct) => {
     setEditingId(book.id);
+    setSlugManuallyEdited(Boolean(book.slug));
+    setPreviewSurface('homepage');
     setForm({
       title: book.title,
+      slug: book.slug || extractAsciiBookSlug(book.title),
       description: book.description,
       regularPriceStr: String(book.regularPrice || 48),
       offerPriceStr: String(book.offerPrice || 38),
       category: book.category,
-      images: book.images.length > 0 ? [...book.images] : [STUDIO_IMAGE_PRESETS[0].url],
+      images: [...book.images],
       isActive: book.isActive,
       author: book.author || '',
       isbn: book.isbn || '',
@@ -395,14 +557,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       publisher: book.publisher || 'h1 Publishing',
       amazonUrl: book.amazonUrl || '',
       secondaryUrl: book.secondaryUrl || '',
+      buyLinks: book.buyLinks ? book.buyLinks.map((item) => ({ ...item })) : [],
       showProductionSpecs: book.showProductionSpecs !== false,
       productionSpecs:
         book.productionSpecs !== undefined
           ? book.productionSpecs.map((item) => ({ ...item }))
           : DEFAULT_PRODUCTION_SPECS.map((item) => ({ ...item })),
       heroEyebrow: book.heroEyebrow || '',
+      heroTagline: book.heroTagline || '',
       heroSubtitle: book.heroSubtitle || '',
       heroScrim: book.heroScrim || 'default',
+      heroBackgroundImage: book.heroBackgroundImage || '',
+      heroPageImage: book.heroPageImage || '',
+      heroCoverImage: book.heroCoverImage || '',
     });
     setNewImageUrl('');
     setErrorMsg(null);
@@ -410,7 +577,31 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setFormOpen(true);
   };
 
-  const addImageToForm = (url: string) => {
+  const handleUploadHeroLayerFile = async (
+    slot: 'background' | 'page' | 'cover',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    setUploadingHeroSlot(slot);
+    try {
+      const downloadUrl = await uploadBookCoverImage(file);
+      setForm((prev) => ({
+        ...prev,
+        ...(slot === 'background' ? { heroBackgroundImage: downloadUrl } : {}),
+        ...(slot === 'page' ? { heroPageImage: downloadUrl } : {}),
+        ...(slot === 'cover' ? { heroCoverImage: downloadUrl } : {}),
+      }));
+    } catch (err) {
+      setErrorMsg(formatErrorMessage(err, `Failed to upload hero ${slot} image.`));
+    } finally {
+      setUploadingHeroSlot(null);
+    }
+  };
+
+  const addImageToForm = (url: string, asCover = false) => {
     const trimmed = url.trim();
     if (!trimmed) return;
     if (trimmed.length > 2000) {
@@ -421,9 +612,53 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setErrorMsg('Maximum 10 images allowed per product.');
       return;
     }
-    setForm((prev) => ({ ...prev, images: [...prev.images, trimmed] }));
+    setForm((prev) => ({
+      ...prev,
+      images: asCover ? [trimmed, ...prev.images] : [...prev.images, trimmed],
+    }));
     setNewImageUrl('');
     setErrorMsg(null);
+  };
+
+  const handleUploadCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (form.images.length >= 10) {
+      setErrorMsg('Maximum 10 images allowed per product.');
+      return;
+    }
+    setErrorMsg(null);
+    setUploadingImage(true);
+    try {
+      const downloadUrl = await uploadBookCoverImage(file);
+      addImageToForm(downloadUrl, form.images.length === 0);
+    } catch (err) {
+      setErrorMsg(formatErrorMessage(err, 'Failed to upload image file.'));
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const setImageAsCover = (idx: number) => {
+    setForm((prev) => {
+      if (idx <= 0 || idx >= prev.images.length) return prev;
+      const next = [...prev.images];
+      const [chosen] = next.splice(idx, 1);
+      next.unshift(chosen);
+      return { ...prev, images: next };
+    });
+  };
+
+  const moveImageInForm = (idx: number, direction: -1 | 1) => {
+    setForm((prev) => {
+      const target = idx + direction;
+      if (target < 0 || target >= prev.images.length) return prev;
+      const next = [...prev.images];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, images: next };
+    });
   };
 
   const removeImageFromForm = (idx: number) => {
@@ -445,9 +680,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const parsedYear = form.publicationYearStr.trim()
       ? Math.round(Number(form.publicationYearStr))
       : undefined;
+    const cleanedSlug = sanitizeBookSlug(form.slug);
 
     if (!form.title.trim()) {
       setErrorMsg('Book title is required.');
+      return;
+    }
+    if (form.slug.trim() && !cleanedSlug) {
+      setErrorMsg(
+        'Book URL domain name must use English letters, numbers, or hyphens (e.g. malayalam-edition).'
+      );
       return;
     }
     if (!form.description.trim()) {
@@ -462,8 +704,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setErrorMsg('Category name must be 80 characters or fewer.');
       return;
     }
-    if (form.images.length === 0) {
-      setErrorMsg('Please attach at least one cover image.');
+    const fallbackCatalogImages = [
+      form.heroCoverImage.trim(),
+      form.heroBackgroundImage.trim(),
+      form.heroPageImage.trim(),
+    ].filter(Boolean);
+    const resolvedImages =
+      form.images.length > 0 ? form.images : fallbackCatalogImages.slice(0, 1);
+
+    if (resolvedImages.length === 0) {
+      setErrorMsg('Please upload or attach at least one cover or hero image.');
       return;
     }
     if (parsedPages !== undefined && (!Number.isInteger(parsedPages) || parsedPages < 1 || parsedPages > 10000)) {
@@ -487,13 +737,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         detail: item.detail,
       }));
 
+    const cleanedBuyLinks = form.buyLinks
+      .slice(0, 6)
+      .map((item) => ({
+        label: item.label.trim().slice(0, 80),
+        url: item.url.trim().slice(0, 600),
+      }))
+      .filter((item) => item.url.length > 0)
+      .map((item) => ({
+        label: item.label || 'Buy Edition',
+        url: item.url,
+      }));
+
     const payload: ProductInput = {
       title: form.title.trim(),
+      slug: cleanedSlug || undefined,
       description: form.description.trim(),
       regularPrice,
       offerPrice,
       category: resolvedCategory,
-      images: form.images,
+      images: resolvedImages,
       isActive: form.isActive,
       author: form.author.trim() || undefined,
       isbn: form.isbn.trim() || undefined,
@@ -503,11 +766,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       publisher: form.publisher.trim() || 'h1 Publishing',
       amazonUrl: form.amazonUrl.trim() || undefined,
       secondaryUrl: form.secondaryUrl.trim() || undefined,
+      buyLinks: cleanedBuyLinks,
       showProductionSpecs: form.showProductionSpecs,
       productionSpecs: cleanedProductionSpecs,
       heroEyebrow: form.heroEyebrow.trim() || undefined,
+      heroTagline: form.heroTagline.trim() || undefined,
       heroSubtitle: form.heroSubtitle.trim() || undefined,
       heroScrim: form.heroScrim,
+      heroBackgroundImage: form.heroBackgroundImage.trim() || undefined,
+      heroPageImage: form.heroPageImage.trim() || undefined,
+      heroCoverImage: form.heroCoverImage.trim() || undefined,
     };
 
     setSaving(true);
@@ -533,6 +801,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     try {
       await updateProduct(book.id, {
         title: book.title,
+        slug: book.slug,
         description: book.description,
         regularPrice: book.regularPrice,
         offerPrice: book.offerPrice,
@@ -547,11 +816,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         publisher: book.publisher,
         amazonUrl: book.amazonUrl,
         secondaryUrl: book.secondaryUrl,
+        buyLinks: book.buyLinks,
         showProductionSpecs: book.showProductionSpecs,
         productionSpecs: book.productionSpecs,
         heroEyebrow: book.heroEyebrow,
+        heroTagline: book.heroTagline,
         heroSubtitle: book.heroSubtitle,
         heroScrim: book.heroScrim,
+        heroBackgroundImage: book.heroBackgroundImage,
+        heroPageImage: book.heroPageImage,
+        heroCoverImage: book.heroCoverImage,
       });
       await onRefreshCatalog();
       setFeedback(
@@ -587,8 +861,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveAllStorefront = async (overrides?: {
+    carouselBookIds?: string[];
+    homeCategoryOrder?: string[];
+    successMessage?: string;
+  }) => {
     setErrorMsg(null);
     setFeedback(null);
 
@@ -606,19 +883,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       return;
     }
 
-    setSavingSettings(true);
+    setSavingAll(true);
     try {
       const saved = await saveStorefrontSettings({
         ...settingsForm,
-        carouselBookIds: carouselDraftIds,
+        carouselBookIds: overrides?.carouselBookIds ?? carouselDraftIds,
+        homeCategoryOrder: overrides?.homeCategoryOrder ?? settingsForm.homeCategoryOrder,
       });
+      setCarouselDraftIds(saved.carouselBookIds);
       onSettingsUpdated(saved);
-      setFeedback('Saved buying options, contact email, social links, and carousel settings.');
+      setFeedback(
+        overrides?.successMessage ??
+          'Saved all homepage, carousel, category order, newsletter, and storefront settings.'
+      );
     } catch (err) {
-      setErrorMsg(formatErrorMessage(err, 'Failed to save storefront settings.'));
+      setErrorMsg(formatErrorMessage(err, 'Failed to save changes.'));
     } finally {
-      setSavingSettings(false);
+      setSavingAll(false);
     }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveAllStorefront();
   };
 
   const toggleCarouselBook = (bookId: string) => {
@@ -646,30 +933,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     });
   };
 
-  const handleSaveCarousel = async (overrideIds?: string[]) => {
-    setErrorMsg(null);
-    setFeedback(null);
-    setSavingCarousel(true);
-    const nextIds = overrideIds ?? carouselDraftIds;
-    try {
-      const saved = await saveStorefrontSettings({
-        ...settingsForm,
-        carouselBookIds: nextIds,
-      });
-      setCarouselDraftIds(saved.carouselBookIds);
-      onSettingsUpdated(saved);
-      setFeedback(
-        saved.carouselBookIds.length > 0
-          ? `Home carousel updated with ${saved.carouselBookIds.length} selected ${
-              saved.carouselBookIds.length === 1 ? 'book' : 'books'
-            }.`
-          : 'Home carousel set to automatically show current active books.'
-      );
-    } catch (err) {
-      setErrorMsg(formatErrorMessage(err, 'Failed to save home carousel selection.'));
-    } finally {
-      setSavingCarousel(false);
-    }
+  const moveHomeCategory = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= orderedHomeCategories.length) return;
+    const nextOrder = orderedHomeCategories.map((c) => c.label);
+    const [moved] = nextOrder.splice(index, 1);
+    nextOrder.splice(target, 0, moved);
+    setSettingsForm((prev) => ({
+      ...prev,
+      homeCategoryOrder: nextOrder,
+    }));
   };
 
   const openCreateNewsForm = () => {
@@ -914,6 +1187,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
           <button
             type="button"
+            disabled={savingAll}
+            onClick={() => void saveAllStorefront()}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+              hasUnsavedStorefrontChanges
+                ? 'bg-[#161615] hover:bg-[#B83B28] text-white'
+                : 'bg-[#F3F1EC] border border-[#D8D3C8] hover:bg-[#E7E3D8] text-[#161615]'
+            }`}
+          >
+            <Check className="w-4 h-4" />
+            <span>
+              {savingAll
+                ? 'Saving All...'
+                : hasUnsavedStorefrontChanges
+                ? 'Save All Changes'
+                : 'Saved'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={openCreateForm}
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[#B83B28] hover:bg-[#9F3120] text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
@@ -955,7 +1248,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           }`}
         >
           <LayoutGrid className="w-3.5 h-3.5" />
-          <span>Home Carousel ({carouselDraftIds.length || 'Auto'})</span>
+          <span>Home Page</span>
         </button>
         <button
           type="button"
@@ -1038,15 +1331,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="space-y-1.5">
               <label htmlFor="prod-title" className="block text-xs font-medium text-[#45423D]">
-                Title *
+                Title (English or any language, e.g. Malayalam) *
               </label>
               <input
                 id="prod-title"
                 type="text"
                 required
                 value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
-                placeholder="e.g. Architecture of Light"
+                onChange={(e) => {
+                  const nextTitle = e.target.value;
+                  setForm((prev) => ({
+                    ...prev,
+                    title: nextTitle,
+                    slug:
+                      !editingId && !slugManuallyEdited
+                        ? extractAsciiBookSlug(nextTitle)
+                        : prev.slug,
+                  }));
+                }}
+                placeholder="e.g. Architecture of Light or ആരാച്ചാർ"
                 className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
               />
             </div>
@@ -1063,6 +1366,75 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 placeholder="e.g. Marcus Weber"
                 className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
               />
+            </div>
+
+            {/* Book URL Domain Name / Slug (English & Non-English Books) */}
+            <div className="space-y-1.5 md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="prod-slug"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#45423D]"
+                >
+                  <Globe className="w-3.5 h-3.5 text-[#736E65]" />
+                  <span>Book URL Domain Name (Slug for English &amp; non-English titles)</span>
+                </label>
+                {extractAsciiBookSlug(form.title) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSlugManuallyEdited(false);
+                      setForm((prev) => ({
+                        ...prev,
+                        slug: extractAsciiBookSlug(prev.title),
+                      }));
+                    }}
+                    className="text-[11px] font-medium text-[#7A3222] hover:underline cursor-pointer"
+                  >
+                    Auto-fill from title
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-stretch rounded-lg border border-[#D8D3C8] bg-[#FAFAF8] overflow-hidden focus-within:ring-2 focus-within:ring-[#161615]">
+                <span className="hidden sm:inline-flex items-center px-3 bg-[#F3F1EC] border-r border-[#E5E1D8] font-mono text-xs text-[#6B665D] select-none">
+                  h1publishing.com/books/
+                </span>
+                <input
+                  id="prod-slug"
+                  type="text"
+                  maxLength={160}
+                  value={form.slug}
+                  onChange={(e) => {
+                    setSlugManuallyEdited(true);
+                    const cleaned = e.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9-\s]/g, '')
+                      .replace(/\s+/g, '-');
+                    setForm({ ...form, slug: cleaned });
+                  }}
+                  placeholder="e.g. aarachar-malayalam or architecture-of-light"
+                  className="flex-1 px-3.5 py-2.5 text-sm font-mono bg-transparent focus:outline-none"
+                />
+              </div>
+
+              {form.title.trim() &&
+                !extractAsciiBookSlug(form.title) &&
+                !sanitizeBookSlug(form.slug) && (
+                  <p className="text-[11px] text-[#9F3120]">
+                    Non-English title detected — enter an English or romanized URL domain name above (e.g. <span className="font-mono">malayalam-edition</span>) so it has its own clean link instead of falling back to <span className="font-mono">/books/edition</span>.
+                  </p>
+                )}
+
+              <p className="text-[11px] text-[#736E65]">
+                Live link:{' '}
+                <span className="font-mono text-[#161615]">
+                  /books/
+                  {sanitizeBookSlug(form.slug) ||
+                    extractAsciiBookSlug(form.title) ||
+                    editingId ||
+                    'book-domain-slug'}
+                </span>
+              </p>
             </div>
 
             {/* Direct Category Input + Quick-Pick Existing Categories */}
@@ -1192,11 +1564,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             />
           </div>
 
-          {/* Multiple Images Manager (First image becomes the full-screen Hero Background) */}
+          {/* Multiple Images Manager + Upload + Cover Selection */}
           <div className="space-y-3 border-t border-[#ECE8DF] pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium text-[#45423D]">
-                Cover &amp; Interior Plates ({form.images.length} / 10) — First image is used as the full-screen Hero Background *
+                Cover &amp; Interior Plates ({form.images.length} / 10) — Image #1 appears on Homepage &amp; Hero Screen *
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {STUDIO_IMAGE_PRESETS.slice(0, 6).map((preset) => (
@@ -1212,44 +1584,108 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                ref={coverFileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/*"
+                onChange={(e) => void handleUploadCoverFile(e)}
+                className="sr-only"
+                aria-label="Upload book cover image file"
+              />
+              <button
+                type="button"
+                disabled={uploadingImage || form.images.length >= 10}
+                onClick={() => coverFileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#B83B28] hover:bg-[#9F3120] disabled:opacity-50 text-white rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingImage ? 'Uploading...' : 'Upload Image'}</span>
+              </button>
+
               <input
                 type="text"
                 value={newImageUrl}
                 onChange={(e) => setNewImageUrl(e.target.value)}
-                placeholder="Paste image URL (https://... or /src/assets/images/...)"
+                placeholder="Or paste image URL (https://... or /src/assets/images/...)"
                 className="flex-1 px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
               />
               <button
                 type="button"
-                onClick={() => addImageToForm(newImageUrl)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#161615] text-white rounded-lg hover:bg-[#2A2A28] whitespace-nowrap cursor-pointer"
+                onClick={() => addImageToForm(newImageUrl, form.images.length === 0)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#161615] text-white rounded-lg hover:bg-[#2A2A28] whitespace-nowrap cursor-pointer"
               >
                 <ImagePlus className="w-3.5 h-3.5" />
-                <span>Add Image</span>
+                <span>Add URL</span>
               </button>
             </div>
 
-            {form.images.length > 0 && (
+            {form.images.length === 0 ? (
+              <div className="p-4 rounded-lg border border-dashed border-[#D8D3C8] bg-[#FAF8F4] text-xs text-[#6B665D]">
+                No images attached yet. Upload an image file or paste an image URL above — the first image becomes the Cover &amp; Hero artwork.
+              </div>
+            ) : (
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 pt-2">
                 {form.images.map((url, idx) => (
                   <div
                     key={`${url}-${idx}`}
-                    className="relative group rounded-lg border border-[#E5E1D8] bg-[#F3F1EC] overflow-hidden aspect-[3/4]"
+                    className={`relative group rounded-lg overflow-hidden aspect-[3/4] bg-[#F3F1EC] border ${
+                      idx === 0 ? 'border-[#B83B28] ring-2 ring-[#B83B28]/25' : 'border-[#E5E1D8]'
+                    }`}
                   >
                     <BookImage
                       src={url}
                       alt={`Product preview ${idx + 1}`}
                       className="w-full h-full object-cover"
                     />
+                    {idx === 0 ? (
+                      <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-[#B83B28] text-white text-[10px] font-semibold tracking-wide uppercase shadow-xs">
+                        Cover / Hero
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setImageAsCover(idx)}
+                        className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-black/75 hover:bg-[#161615] text-white text-[10px] font-medium cursor-pointer"
+                      >
+                        Set as Cover
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => removeImageFromForm(idx)}
                       aria-label={`Remove image ${idx + 1}`}
-                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-md bg-black/70 text-white flex items-center justify-center hover:bg-[#B83B28] transition-colors cursor-pointer"
+                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-md bg-black/75 text-white flex items-center justify-center hover:bg-[#B83B28] transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
+
+                    {form.images.length > 1 && (
+                      <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveImageInForm(idx, -1)}
+                          aria-label={`Move image ${idx + 1} earlier`}
+                          className="w-7 h-7 rounded bg-black/70 disabled:opacity-35 text-white flex items-center justify-center hover:bg-black cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-mono text-white">
+                          #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={idx === form.images.length - 1}
+                          onClick={() => moveImageInForm(idx, 1)}
+                          aria-label={`Move image ${idx + 1} later`}
+                          className="w-7 h-7 rounded bg-black/70 disabled:opacity-35 text-white flex items-center justify-center hover:bg-black cursor-pointer"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1387,6 +1823,130 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             )}
           </div>
 
+          {/* Per-Book Buyable Links */}
+          <div className="space-y-4 border-t border-[#ECE8DF] pt-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="font-serif text-lg font-semibold text-[#161615] flex items-center gap-2">
+                  <ShoppingBag className="w-4 h-4 text-[#B83B28]" />
+                  <span>Buyable Links (Retailers &amp; Bookstores)</span>
+                </h3>
+                <p className="text-xs text-[#6B665D]">
+                  Links added here power the Hero &ldquo;Buy&rdquo; button and the Edition Dossier purchase buttons. Add direct links or extra retailers below.
+                </p>
+              </div>
+              {form.buyLinks.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      buyLinks: [...prev.buyLinks, { label: '', url: '' }],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#D8D3C8] hover:border-[#161615] text-[#161615] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Buy Link</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="prod-amazon-url" className="block text-xs font-medium text-[#45423D]">
+                  {settingsForm.amazonLabel.trim() || 'Amazon'} Link
+                </label>
+                <input
+                  id="prod-amazon-url"
+                  type="url"
+                  maxLength={600}
+                  value={form.amazonUrl}
+                  onChange={(e) => setForm({ ...form, amazonUrl: e.target.value })}
+                  placeholder="https://www.amazon.com/dp/..."
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="prod-secondary-url" className="block text-xs font-medium text-[#45423D]">
+                  {settingsForm.secondaryLabel.trim() || 'Bookshop / Secondary Retailer'} Link
+                </label>
+                <input
+                  id="prod-secondary-url"
+                  type="url"
+                  maxLength={600}
+                  value={form.secondaryUrl}
+                  onChange={(e) => setForm({ ...form, secondaryUrl: e.target.value })}
+                  placeholder="https://bookshop.org/books/..."
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                />
+              </div>
+            </div>
+
+            {form.buyLinks.length > 0 && (
+              <div className="space-y-2.5 pt-1">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[#736E65]">
+                  Additional Storefront &amp; Edition Links
+                </p>
+                {form.buyLinks.map((link, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-lg border border-[#E5E1D8] bg-[#FAF8F4] flex flex-col sm:flex-row gap-3 items-start"
+                  >
+                    <div className="flex-1 grid grid-cols-1 sm:grid-cols-5 gap-2.5 w-full">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={link.label}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setForm((prev) => ({
+                            ...prev,
+                            buyLinks: prev.buyLinks.map((row, i) =>
+                              i === idx ? { ...row, label: val } : row
+                            ),
+                          }));
+                        }}
+                        placeholder="Store Name (e.g. Barnes & Noble, DC Books)"
+                        className="sm:col-span-2 w-full px-3 py-2 text-xs font-medium bg-white border border-[#D8D3C8] rounded-md focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                      />
+                      <input
+                        type="url"
+                        maxLength={600}
+                        value={link.url}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setForm((prev) => ({
+                            ...prev,
+                            buyLinks: prev.buyLinks.map((row, i) =>
+                              i === idx ? { ...row, url: val } : row
+                            ),
+                          }));
+                        }}
+                        placeholder="https://..."
+                        className="sm:col-span-3 w-full px-3 py-2 text-xs bg-white border border-[#D8D3C8] rounded-md focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          buyLinks: prev.buyLinks.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      aria-label={`Remove buy link ${idx + 1}`}
+                      className="w-8 h-8 rounded-md border border-[#D8D3C8] bg-white text-[#736E65] hover:text-[#B83B28] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Per-Book Hero Presentation Overrides */}
           <div className="space-y-4 border-t border-[#ECE8DF] pt-5">
             <div className="space-y-0.5">
@@ -1394,7 +1954,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 Book Hero Overrides (Optional)
               </h3>
               <p className="text-xs text-[#6B665D]">
-                Tailor the eyebrow label, shorter cover blurb, or backdrop overlay darkness specifically for this book&apos;s hero screen.
+                Tailor the eyebrow label, tagline, short description, or backdrop overlay darkness specifically for this book&apos;s hero screen.
               </p>
             </div>
 
@@ -1434,8 +1994,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
 
               <div className="md:col-span-2 space-y-1.5">
+                <label htmlFor="prod-hero-tagline" className="block text-xs font-medium text-[#45423D]">
+                  Hero Tagline <span className="font-normal text-[#736E65]">(Shown after author name and before short description)</span>
+                </label>
+                <input
+                  id="prod-hero-tagline"
+                  type="text"
+                  maxLength={240}
+                  value={form.heroTagline}
+                  onChange={(e) => setForm({ ...form, heroTagline: e.target.value })}
+                  placeholder="e.g. A luminous meditation on memory, migration, and civic light."
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                />
+              </div>
+
+              <div className="md:col-span-2 space-y-1.5">
                 <label htmlFor="prod-hero-subtitle" className="block text-xs font-medium text-[#45423D]">
-                  Short Hero Blurb (replaces long synopsis over the cover image)
+                  Short Description
                 </label>
                 <textarea
                   id="prod-hero-subtitle"
@@ -1443,11 +2018,441 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   maxLength={600}
                   value={form.heroSubtitle}
                   onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })}
-                  placeholder="Optional concise 1–2 sentence hook shown over the hero artwork..."
+                  placeholder="Optional concise 1–2 sentence description shown on the book's hero screen..."
                   className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
                 />
               </div>
             </div>
+
+            {/* 3-Element Hero Visual Showcase Uploaders */}
+            <div className="space-y-3 pt-2">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#161615]">
+                  Hero Page 3-Element Visuals (Upload Separately)
+                </p>
+                <p className="text-xs text-[#6B665D]">
+                  Upload the full-bleed background scene, transparent-background open book page PNG, and transparent-background standing book cover PNG.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Element 1: Hero Background */}
+                <div className="p-3.5 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#161615]">
+                      1. Hero Background
+                    </span>
+                    {form.heroBackgroundImage && (
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, heroBackgroundImage: '' })}
+                        className="text-[11px] font-medium text-[#736E65] hover:text-[#B83B28] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-[16/9] rounded-lg overflow-hidden border border-[#E5E1D8] bg-[#EFECE5] flex items-center justify-center">
+                    {form.heroBackgroundImage ? (
+                      <BookImage
+                        src={form.heroBackgroundImage}
+                        alt="Hero background preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[11px] text-[#736E65] px-3 text-center">
+                        Full-bleed scene / wooden tabletop backdrop
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    ref={heroBgInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif,image/*"
+                    onChange={(e) => void handleUploadHeroLayerFile('background', e)}
+                    className="sr-only"
+                    aria-label="Upload hero background image"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={uploadingHeroSlot === 'background'}
+                      onClick={() => heroBgInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#161615] hover:bg-[#B83B28] disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingHeroSlot === 'background' ? 'Uploading...' : 'Upload'}</span>
+                    </button>
+                    <input
+                      type="url"
+                      maxLength={2000}
+                      value={form.heroBackgroundImage}
+                      onChange={(e) => setForm({ ...form, heroBackgroundImage: e.target.value })}
+                      placeholder="Or paste URL..."
+                      className="min-w-0 flex-1 px-2.5 py-1.5 text-xs bg-white border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                    />
+                  </div>
+                </div>
+
+                {/* Element 2: Book Page (Transparent PNG) */}
+                <div className="p-3.5 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#161615]">
+                      2. Book Page (Transparent PNG)
+                    </span>
+                    {form.heroPageImage && (
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, heroPageImage: '' })}
+                        className="text-[11px] font-medium text-[#736E65] hover:text-[#B83B28] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-[16/9] rounded-lg overflow-hidden border border-[#E5E1D8] bg-[radial-gradient(#dcd7cc_1px,transparent_1px)] [background-size:10px_10px] bg-white flex items-center justify-center p-2">
+                    {form.heroPageImage ? (
+                      <img
+                        src={form.heroPageImage}
+                        alt="Transparent open book page preview"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[11px] text-[#736E65] px-3 text-center">
+                        Open book spread PNG (center-right)
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    ref={heroPageInputRef}
+                    type="file"
+                    accept="image/png,image/webp,image/avif,image/*"
+                    onChange={(e) => void handleUploadHeroLayerFile('page', e)}
+                    className="sr-only"
+                    aria-label="Upload transparent book page image"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={uploadingHeroSlot === 'page'}
+                      onClick={() => heroPageInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#161615] hover:bg-[#B83B28] disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingHeroSlot === 'page' ? 'Uploading...' : 'Upload'}</span>
+                    </button>
+                    <input
+                      type="url"
+                      maxLength={2000}
+                      value={form.heroPageImage}
+                      onChange={(e) => setForm({ ...form, heroPageImage: e.target.value })}
+                      placeholder="Or paste PNG URL..."
+                      className="min-w-0 flex-1 px-2.5 py-1.5 text-xs bg-white border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                    />
+                  </div>
+                </div>
+
+                {/* Element 3: Book Cover (Transparent PNG) */}
+                <div className="p-3.5 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#161615]">
+                      3. Book Cover (Transparent PNG)
+                    </span>
+                    {form.heroCoverImage && (
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, heroCoverImage: '' })}
+                        className="text-[11px] font-medium text-[#736E65] hover:text-[#B83B28] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-[16/9] rounded-lg overflow-hidden border border-[#E5E1D8] bg-[radial-gradient(#dcd7cc_1px,transparent_1px)] [background-size:10px_10px] bg-white flex items-center justify-center p-2">
+                    {form.heroCoverImage ? (
+                      <img
+                        src={form.heroCoverImage}
+                        alt="Transparent standing book cover preview"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[11px] text-[#736E65] px-3 text-center">
+                        Standing book cover PNG (right side)
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    ref={heroCoverInputRef}
+                    type="file"
+                    accept="image/png,image/webp,image/avif,image/*"
+                    onChange={(e) => void handleUploadHeroLayerFile('cover', e)}
+                    className="sr-only"
+                    aria-label="Upload transparent hero book cover image"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={uploadingHeroSlot === 'cover'}
+                      onClick={() => heroCoverInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#161615] hover:bg-[#B83B28] disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingHeroSlot === 'cover' ? 'Uploading...' : 'Upload'}</span>
+                    </button>
+                    <input
+                      type="url"
+                      maxLength={2000}
+                      value={form.heroCoverImage}
+                      onChange={(e) => setForm({ ...form, heroCoverImage: e.target.value })}
+                      placeholder="Or paste PNG URL..."
+                      className="min-w-0 flex-1 px-2.5 py-1.5 text-xs bg-white border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Homepage & Hero Screen Preview */}
+          <div className="space-y-4 border-t border-[#ECE8DF] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="font-serif text-lg font-semibold text-[#161615]">
+                  Live Homepage &amp; Hero Screen Preview
+                </h3>
+                <p className="text-xs text-[#6B665D]">
+                  Updates immediately as you upload cover artwork, edit the title, or change the short description.
+                </p>
+              </div>
+              <div className="inline-flex p-1 bg-[#EFECE5] rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSurface('homepage')}
+                  className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                    previewSurface === 'homepage'
+                      ? 'bg-white text-[#161615] shadow-xs'
+                      : 'text-[#5A5751] hover:text-[#161615]'
+                  }`}
+                >
+                  Homepage Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSurface('hero')}
+                  className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                    previewSurface === 'hero'
+                      ? 'bg-white text-[#161615] shadow-xs'
+                      : 'text-[#5A5751] hover:text-[#161615]'
+                  }`}
+                >
+                  Hero Screen Preview
+                </button>
+              </div>
+            </div>
+
+            {!form.images[0] &&
+            !form.heroBackgroundImage.trim() &&
+            !form.heroPageImage.trim() &&
+            !form.heroCoverImage.trim() ? (
+              <div className="p-6 rounded-xl border border-dashed border-[#D8D3C8] bg-[#FAF8F4] text-center text-xs text-[#6B665D]">
+                Upload a cover or hero image above to preview how this book renders on the Homepage and Hero Screen.
+              </div>
+            ) : previewSurface === 'homepage' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Homepage Carousel Slide Preview */}
+                <div className="lg:col-span-8 space-y-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#736E65]">
+                    Homepage Featured Carousel
+                  </p>
+                  <div className="relative overflow-hidden rounded-xl bg-[#161615] aspect-[16/8]">
+                    <BookImage
+                      src={form.images[0] || form.heroCoverImage.trim() || form.heroBackgroundImage.trim()}
+                      alt={form.title || 'Book cover preview'}
+                      className="w-full h-full object-cover absolute inset-0"
+                    />
+                    <div
+                      className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-black/20"
+                      aria-hidden="true"
+                    />
+                    <div className="relative z-10 h-full flex flex-col justify-end p-5 sm:p-7 max-w-xl text-[#FAFAF8]">
+                      <p className="text-[11px] font-medium text-[#E5E1D8] mb-1 tracking-wide">
+                        {form.category || 'Category'} · {form.publicationYearStr || '2026'}
+                      </p>
+                      <h4 className="font-serif text-xl sm:text-3xl font-semibold tracking-tight leading-tight mb-3">
+                        {form.title.trim() || 'Untitled Edition'}
+                      </h4>
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#B83B28] text-white rounded-lg">
+                          <span>Explore the Edition</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Homepage Category Card Preview */}
+                <div className="lg:col-span-4 space-y-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#736E65]">
+                    Homepage Shelf Card
+                  </p>
+                  <div className="max-w-[220px] rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3 space-y-2.5">
+                    <div className="aspect-[3/4] w-full overflow-hidden rounded-lg bg-[#EFECE5] border border-[#E5E1D8]">
+                      <BookImage
+                        src={form.images[0] || form.heroCoverImage.trim() || form.heroBackgroundImage.trim()}
+                        alt={form.title || 'Shelf card preview'}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] uppercase tracking-wider text-[#736E65] truncate">
+                        {form.category || 'Category'}
+                      </p>
+                      <p className="font-serif text-sm font-semibold text-[#161615] line-clamp-2 leading-snug">
+                        {form.title.trim() || 'Untitled Edition'}
+                      </p>
+                      <p className="text-xs text-[#5A5751] truncate">
+                        {form.author.trim() || 'h1 Publishing Editorial'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Book Hero Screen Preview */
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[#736E65]">
+                  Full-Viewport Book Hero Screen ({storefrontSettings.heroStyle === 'modal' ? 'Modal Card Style' : 'Editorial Overlay Style'})
+                </p>
+                <div
+                  className={`relative overflow-hidden rounded-xl bg-[#121211] text-[#FAF8F4] min-h-[340px] sm:aspect-[16/8] flex flex-col ${
+                    storefrontSettings.heroStyle === 'modal' ? 'justify-center' : 'justify-end'
+                  } p-5 sm:p-8`}
+                >
+                  {(form.heroBackgroundImage.trim() || form.images[0]) && (
+                    <BookImage
+                      src={form.heroBackgroundImage.trim() || form.images[0]}
+                      alt={form.title || 'Book hero preview'}
+                      className="w-full h-full object-cover absolute inset-0"
+                    />
+                  )}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0"
+                    style={{
+                      background:
+                        form.heroPageImage.trim() || form.heroCoverImage.trim()
+                          ? 'linear-gradient(to right, rgba(14,12,10,0.72) 0%, rgba(14,12,10,0.34) 44%, transparent 72%)'
+                          : (form.heroScrim === 'default' ? storefrontSettings.heroScrim : form.heroScrim) === 'light'
+                          ? 'linear-gradient(to top, rgba(15,14,13,0.68) 6%, rgba(15,14,13,0.22) 55%, rgba(15,14,13,0.08) 100%)'
+                          : (form.heroScrim === 'default' ? storefrontSettings.heroScrim : form.heroScrim) === 'deep'
+                          ? 'linear-gradient(to top, rgba(10,10,9,0.92) 15%, rgba(10,10,9,0.62) 60%, rgba(10,10,9,0.34) 100%)'
+                          : 'linear-gradient(to top, rgba(15,14,13,0.82) 10%, rgba(15,14,13,0.44) 54%, rgba(15,14,13,0.14) 100%)',
+                    }}
+                  />
+                  <div
+                    className={`relative z-10 w-full ${
+                      form.heroPageImage.trim() || form.heroCoverImage.trim()
+                        ? 'grid grid-cols-1 lg:grid-cols-12 items-end gap-4'
+                        : ''
+                    }`}
+                  >
+                    <div
+                      className={`${
+                        form.heroPageImage.trim() || form.heroCoverImage.trim()
+                          ? 'lg:col-span-5'
+                          : 'max-w-2xl'
+                      } space-y-2 ${
+                        storefrontSettings.heroStyle === 'modal'
+                          ? 'p-5 rounded-2xl border border-white/20 bg-black/45 backdrop-blur-md shadow-xl'
+                          : ''
+                      }`}
+                    >
+                      {form.heroEyebrow.trim() && (
+                        <p className="text-[10px] sm:text-xs uppercase tracking-[0.2em] text-white/85 font-semibold">
+                          {form.heroEyebrow.trim()}
+                        </p>
+                      )}
+                      {storefrontSettings.heroShowMeta && (
+                        <p className="text-[11px] uppercase tracking-[0.14em] text-[#E5DFD3]/90 font-medium">
+                          {form.category || 'Category'} · {form.publicationYearStr || '2026'} · {form.publisher.trim() || 'h1 Publishing'}
+                        </p>
+                      )}
+                      <h4 className="font-serif text-2xl sm:text-3xl font-semibold leading-tight text-[#FAF8F4]">
+                        {form.title.trim() || 'Untitled Edition'}
+                      </h4>
+                      <p className="font-serif italic text-sm sm:text-base text-[#EAE4D8]/95">
+                        by {form.author.trim() || 'h1 Publishing Editorial'}
+                      </p>
+                      {form.heroTagline.trim() && (
+                        <p className="text-xs sm:text-sm font-medium text-[#FAF8F4]/95 leading-snug">
+                          {form.heroTagline.trim()}
+                        </p>
+                      )}
+                      {storefrontSettings.heroShowDescription && form.heroSubtitle.trim() && (
+                        <p className="text-xs text-[#EAE5DB]/90 leading-relaxed line-clamp-3">
+                          {form.heroSubtitle.trim()}
+                        </p>
+                      )}
+                      <div className="pt-1 flex flex-wrap gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#F6E9C0] text-[#161615] text-xs font-semibold">
+                          <span>{settingsForm.heroExploreLabel || 'Explore the Book'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                        {settingsForm.heroShowAuthorBtn && (
+                          <span className="inline-flex items-center px-3 py-1.5 rounded-lg border border-white/30 bg-black/35 text-white text-xs font-medium">
+                            {settingsForm.heroAuthorBtnLabel || 'Meet the Author'}
+                          </span>
+                        )}
+                        {settingsForm.heroShowMoreBtn &&
+                          Boolean(
+                            form.amazonUrl.trim() ||
+                              form.secondaryUrl.trim() ||
+                              form.buyLinks.some((b) => b.url.trim())
+                          ) && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 bg-black/35 text-white text-xs font-medium">
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            <span>
+                              {!settingsForm.heroMoreBtnLabel.trim() ||
+                              settingsForm.heroMoreBtnLabel.trim() === 'More Publications'
+                                ? 'Buy Book'
+                                : settingsForm.heroMoreBtnLabel.trim()}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(form.heroPageImage.trim() || form.heroCoverImage.trim()) && (
+                      <div className="lg:col-span-7 flex items-end justify-end gap-3">
+                        {form.heroPageImage.trim() && (
+                          <img
+                            src={form.heroPageImage.trim()}
+                            alt="Book page preview"
+                            referrerPolicy="no-referrer"
+                            className={`${
+                              form.heroCoverImage.trim() ? 'w-[55%] max-h-[210px]' : 'w-[85%] max-h-[220px]'
+                            } h-auto object-contain object-bottom`}
+                          />
+                        )}
+                        {form.heroCoverImage.trim() && (
+                          <img
+                            src={form.heroCoverImage.trim()}
+                            alt="Book cover preview"
+                            referrerPolicy="no-referrer"
+                            className={`${
+                              form.heroPageImage.trim() ? 'w-[41%] max-h-[250px]' : 'w-[70%] max-h-[250px]'
+                            } h-auto object-contain object-bottom`}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* isActive Toggle + Submit */}
@@ -1503,6 +2508,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <p className="text-[11px] text-[#736E65] truncate">{book.category}</p>
                     <p className="font-serif text-base font-semibold text-[#161615] leading-snug line-clamp-2">
                       {book.title}
+                    </p>
+                    <p className="text-[11px] font-mono text-[#736E65] truncate">
+                      /books/{getBookSlug(book)}
                     </p>
                     <div className="flex items-baseline gap-2 font-mono text-xs tabular-nums">
                       <span className="font-semibold text-[#161615]">{book.publicationYear || 2026}</span>
@@ -1607,7 +2615,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             {book.title}
                           </p>
                           <p className="text-xs text-[#736E65] truncate max-w-[260px]">
-                            {book.author || 'h1 Publishing'}
+                            {book.author || 'h1 Publishing'} · <span className="font-mono">/books/{getBookSlug(book)}</span>
                           </p>
                         </div>
                       </div>
@@ -1710,21 +2718,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 {carouselDraftIds.length > 0 && (
                   <button
                     type="button"
-                    disabled={savingCarousel}
-                    onClick={() => void handleSaveCarousel([])}
+                    disabled={savingAll}
+                    onClick={() =>
+                      void saveAllStorefront({
+                        carouselBookIds: [],
+                        successMessage:
+                          'Home carousel reset to automatically show current active books.',
+                      })
+                    }
                     className="px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer"
                   >
                     Reset to Auto
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={savingCarousel}
-                  onClick={() => void handleSaveCarousel()}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#161615] hover:bg-[#B83B28] disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer"
-                >
-                  {savingCarousel ? 'Saving Carousel...' : 'Save Home Carousel'}
-                </button>
               </div>
             </div>
 
@@ -1865,6 +2871,311 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Homepage Category Display Order */}
+          <div className="bg-white border border-[#E5E1D8] rounded-xl p-5 sm:p-7 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#ECE8DF] pb-4">
+              <div className="space-y-1">
+                <h2 className="font-serif text-2xl font-semibold text-[#161615]">
+                  Homepage Category Order
+                </h2>
+                <p className="text-xs text-[#6B665D] leading-relaxed">
+                  Arrange the order in which active book categories appear down the Home page. Categories with no active books stay hidden until a book is published.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {settingsForm.homeCategoryOrder.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={savingAll}
+                    onClick={() =>
+                      void saveAllStorefront({
+                        homeCategoryOrder: [],
+                        successMessage: 'Homepage book category order reset to default.',
+                      })
+                    }
+                    className="px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer"
+                  >
+                    Reset Default
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {orderedHomeCategories.length === 0 ? (
+              <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E5E1D8] text-xs text-[#5A5751]">
+                No book categories found yet. Add books to your catalogue to arrange category shelves.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#ECE8DF] border border-[#E5E1D8] rounded-lg bg-[#FAF8F4]">
+                {orderedHomeCategories.map((cat, idx) => (
+                  <div key={cat.label} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-mono text-xs text-[#736E65] w-5 tabular-nums">
+                        {idx + 1}.
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-serif font-semibold text-sm sm:text-base text-[#161615] truncate">
+                          {cat.label}
+                        </p>
+                        <p className="text-[11px] text-[#736E65]">
+                          {cat.active} active {cat.active === 1 ? 'book' : 'books'}
+                          {cat.total > cat.active
+                            ? ` · ${cat.total - cat.active} draft`
+                            : ''}
+                          {cat.active === 0 ? ' (hidden until active)' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveHomeCategory(idx, -1)}
+                        aria-label={`Move ${cat.label} up`}
+                        className="w-8 h-8 rounded-md border border-[#E5E1D8] bg-white disabled:opacity-35 flex items-center justify-center hover:bg-[#F3F1EC] cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === orderedHomeCategories.length - 1}
+                        onClick={() => moveHomeCategory(idx, 1)}
+                        aria-label={`Move ${cat.label} down`}
+                        className="w-8 h-8 rounded-md border border-[#E5E1D8] bg-white disabled:opacity-35 flex items-center justify-center hover:bg-[#F3F1EC] cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Customizable Homepage Newsletter Spotlight */}
+          <div className="bg-white border border-[#E5E1D8] rounded-xl p-5 sm:p-7 space-y-5">
+            <div className="border-b border-[#ECE8DF] pb-4 space-y-1">
+              <h2 className="font-serif text-2xl font-semibold text-[#161615]">
+                Homepage Newsletter / News Segment
+              </h2>
+              <p className="text-xs text-[#6B665D] leading-relaxed">
+                Display a customizable editorial dispatch banner on the Home page that links readers directly to a chosen release announcement on <span className="font-mono text-[#161615]">/news</span>.
+              </p>
+            </div>
+
+            <label className="flex items-center justify-between gap-4 p-4 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] cursor-pointer">
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-[#161615]">
+                  Show Newsletter Segment on Homepage
+                </p>
+                <p className="text-xs text-[#6B665D]">
+                  Toggle visibility of the editorial dispatch banner on the storefront landing page.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settingsForm.homeNewsletterEnabled}
+                onChange={(e) =>
+                  setSettingsForm((prev) => ({
+                    ...prev,
+                    homeNewsletterEnabled: e.target.checked,
+                  }))
+                }
+                className="w-4 h-4 accent-[#161615]"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#45423D]">
+                  Linked News Dispatch
+                </label>
+                <select
+                  value={settingsForm.homeNewsletterNewsId}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterNewsId: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                >
+                  <option value="">Latest Published News Release (Auto)</option>
+                  {newsPosts.map((post) => (
+                    <option key={post.id} value={post.id}>
+                      {post.title} ({post.publishedDate})
+                      {!post.isPublished ? ' — Draft' : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#736E65]">
+                  Clicking the CTA opens <span className="font-mono">/news</span> scrolled directly to this release.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#45423D]">
+                  Homepage Placement
+                </label>
+                <select
+                  value={settingsForm.homeNewsletterPosition}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterPosition:
+                        e.target.value === 'bottom' ? 'bottom' : 'top',
+                    }))
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                >
+                  <option value="top">Top — Directly below Hero Carousel</option>
+                  <option value="bottom">Bottom — Below Category Shelves</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#45423D]">
+                  Eyebrow Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={settingsForm.homeNewsletterEyebrow}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterEyebrow: e.target.value,
+                    }))
+                  }
+                  placeholder="Press Dispatch"
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#45423D]">
+                  CTA Button Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={settingsForm.homeNewsletterCtaLabel}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterCtaLabel: e.target.value,
+                    }))
+                  }
+                  placeholder="Read Dispatch"
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                />
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
+                <label className="text-xs font-medium text-[#45423D]">
+                  Custom Headline Override{' '}
+                  <span className="text-[#8A8479] font-normal">(optional — defaults to the selected news title)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={settingsForm.homeNewsletterTitle}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterTitle: e.target.value,
+                    }))
+                  }
+                  placeholder="Leave blank to inherit the linked news headline"
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                />
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
+                <label className="text-xs font-medium text-[#45423D]">
+                  Custom Short Description Override{' '}
+                  <span className="text-[#8A8479] font-normal">(optional — defaults to the selected news summary)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={settingsForm.homeNewsletterDescription}
+                  onChange={(e) =>
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      homeNewsletterDescription: e.target.value,
+                    }))
+                  }
+                  placeholder="Leave blank to inherit the linked news summary"
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#DDD8CE] rounded-lg focus:outline-none focus:border-[#161615]"
+                />
+              </div>
+            </div>
+
+            {/* Live Segment Preview */}
+            {(() => {
+              const publishedPosts = newsPosts.filter((p) => p.isPublished);
+              const matched = settingsForm.homeNewsletterNewsId
+                ? newsPosts.find((p) => p.id === settingsForm.homeNewsletterNewsId) ??
+                  publishedPosts[0] ??
+                  null
+                : publishedPosts[0] ?? newsPosts[0] ?? null;
+              const previewEyebrow =
+                settingsForm.homeNewsletterEyebrow.trim() || 'Press Dispatch';
+              const previewTitle =
+                settingsForm.homeNewsletterTitle.trim() ||
+                matched?.title ||
+                'Select or publish a news dispatch';
+              const previewDesc =
+                settingsForm.homeNewsletterDescription.trim() ||
+                matched?.summary ||
+                '';
+              const previewCta =
+                settingsForm.homeNewsletterCtaLabel.trim() || 'Read Dispatch';
+
+              return (
+                <div className="space-y-2 pt-1">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#5A5751]">
+                    Homepage Preview {!settingsForm.homeNewsletterEnabled ? '(Currently Hidden)' : ''}
+                  </p>
+                  <div
+                    className={`bg-[#F3F1EC] border border-[#E5E1D8] rounded-xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                      !settingsForm.homeNewsletterEnabled ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[#7A3222]">
+                        <Newspaper className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{previewEyebrow}</span>
+                        {matched?.publishedDate && (
+                          <>
+                            <span className="text-[#8A8479]">·</span>
+                            <span className="text-[#6B665D] tabular-nums">
+                              {matched.publishedDate}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="font-serif text-base sm:text-lg font-semibold text-[#161615] truncate">
+                        {previewTitle}
+                      </p>
+                      {previewDesc && (
+                        <p className="text-xs text-[#5A5751] line-clamp-2">
+                          {previewDesc}
+                        </p>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#161615] text-white rounded-lg whitespace-nowrap shrink-0 self-start md:self-center">
+                      <span>{previewCta}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </section>
       )}
@@ -2414,13 +3725,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           >
             <div className="space-y-1 border-b border-[#ECE8DF] pb-4">
               <h2 className="font-serif text-2xl font-semibold text-[#161615]">
-                Book Hero Buying Options &amp; Retailer Links
+                Book Hero Buying Options &amp; Retailer Labels
               </h2>
               <p className="text-xs text-[#6B665D] leading-relaxed">
-                Customize the external purchase buttons shown inside every book hero page. URL templates support{' '}
-                <code className="font-mono bg-[#F3F1EC] px-1 py-0.5 rounded">{'{isbn}'}</code>,{' '}
-                <code className="font-mono bg-[#F3F1EC] px-1 py-0.5 rounded">{'{title}'}</code>, and{' '}
-                <code className="font-mono bg-[#F3F1EC] px-1 py-0.5 rounded">{'{author}'}</code> placeholders. You can also set custom per-book links on any product.
+                Customize the button labels used when direct purchase URLs are provided on a book. Books without explicit buying links will automatically hide purchase buttons so readers are never sent to retailer search pages.
               </p>
             </div>
 
@@ -2429,7 +3737,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div className="p-5 rounded-xl border border-[#E5E1D8] space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-serif text-lg font-semibold text-[#161615]">
-                    Option 1 · Amazon Link
+                    Option 1 · Amazon Label
                   </h3>
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-[#161615] cursor-pointer">
                     <input
@@ -2461,30 +3769,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
                   />
                 </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="set-amazon-url" className="block text-xs font-medium text-[#45423D]">
-                    Default URL or Search Template
-                  </label>
-                  <input
-                    id="set-amazon-url"
-                    type="text"
-                    maxLength={600}
-                    value={settingsForm.amazonUrlTemplate}
-                    onChange={(e) =>
-                      setSettingsForm({ ...settingsForm, amazonUrlTemplate: e.target.value })
-                    }
-                    placeholder="https://www.amazon.com/s?k={isbn}"
-                    className="w-full px-3.5 py-2 text-xs font-mono bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
-                  />
-                </div>
               </div>
 
               {/* Second Customizable External Link */}
               <div className="p-5 rounded-xl border border-[#E5E1D8] space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-serif text-lg font-semibold text-[#161615]">
-                    Option 2 · Custom Retailer Link
+                    Option 2 · Secondary Retailer Label
                   </h3>
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-[#161615] cursor-pointer">
                     <input
@@ -2514,26 +3805,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     }
                     placeholder="Buy on Bookshop.org"
                     className="w-full px-3.5 py-2 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="set-secondary-url" className="block text-xs font-medium text-[#45423D]">
-                    Default URL or Search Template
-                  </label>
-                  <input
-                    id="set-secondary-url"
-                    type="text"
-                    maxLength={600}
-                    value={settingsForm.secondaryUrlTemplate}
-                    onChange={(e) =>
-                      setSettingsForm({
-                        ...settingsForm,
-                        secondaryUrlTemplate: e.target.value,
-                      })
-                    }
-                    placeholder="https://bookshop.org/beta-search?keywords={title}"
-                    className="w-full px-3.5 py-2 text-xs font-mono bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
                   />
                 </div>
               </div>
@@ -2750,7 +4021,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div className="p-3.5 rounded-lg border border-[#ECE8DF] bg-[#FAF8F4] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#161615]">
-                      Publications Button
+                      Hero Buy Button
                     </span>
                     <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
                       <input
@@ -2770,12 +4041,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <input
                     type="text"
                     maxLength={60}
-                    aria-label="Publications Button Label"
+                    aria-label="Hero Buy Button Label"
                     value={settingsForm.heroMoreBtnLabel}
                     onChange={(e) =>
                       setSettingsForm({ ...settingsForm, heroMoreBtnLabel: e.target.value })
                     }
-                    placeholder="More Publications"
+                    placeholder="Buy Book"
                     className="w-full px-3 py-1.5 text-xs bg-white border border-[#D8D3C8] rounded-md focus:outline-none focus:ring-2 focus:ring-[#161615]"
                   />
                 </div>
@@ -2814,10 +4085,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <div className="flex justify-end pt-2 border-t border-[#ECE8DF]">
               <button
                 type="submit"
-                disabled={savingSettings}
+                disabled={savingAll}
                 className="px-5 py-2.5 text-sm font-medium bg-[#161615] hover:bg-[#B83B28] disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer"
               >
-                {savingSettings ? 'Saving Settings...' : 'Save Storefront Settings'}
+                {savingAll ? 'Saving All...' : 'Save All Changes'}
               </button>
             </div>
           </form>

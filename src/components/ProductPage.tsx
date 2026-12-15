@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { ArrowRight, BookOpen, Compass, Layers, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, ExternalLink, Layers, ShieldCheck, ShoppingBag } from 'lucide-react';
 import {
   BookProduct,
   DEFAULT_PRODUCTION_SPECS,
   StorefrontSettings,
 } from '../types/store';
+import { resolveBookBuyLinks } from '../utils/buyingLinks';
 import { BookCoverHero } from './BookCoverHero';
 import { BookImage } from './BookImage';
 
@@ -48,6 +49,10 @@ export const ProductPage: React.FC<ProductPageProps> = ({
       : DEFAULT_PRODUCTION_SPECS;
   const showSpecsCard =
     product.showProductionSpecs !== false && resolvedSpecs.length > 0;
+  const buyLinks = React.useMemo(
+    () => resolveBookBuyLinks(product, storefrontSettings),
+    [product, storefrontSettings]
+  );
 
   return (
     <main className="flex-1">
@@ -79,6 +84,24 @@ export const ProductPage: React.FC<ProductPageProps> = ({
                 {product.description}
               </p>
             </div>
+
+            {buyLinks.length > 0 && (
+              <div className="pt-2 flex flex-wrap items-center gap-3">
+                {buyLinks.map((item) => (
+                  <a
+                    key={`${item.label}-${item.url}`}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-4 min-h-[44px] text-xs sm:text-sm font-medium bg-[#161615] hover:bg-[#B83B28] text-white rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <ShoppingBag className="w-4 h-4" strokeWidth={1.75} />
+                    <span>{item.label}</span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                  </a>
+                ))}
+              </div>
+            )}
 
             {/* Archival Colophon Specifications (No Prices / No Storefront Badges) */}
             <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-5 pt-6 border-t border-[#E5E1D8] text-xs sm:text-sm">

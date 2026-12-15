@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Calendar, Edit3, Newspaper } from 'lucide-react';
 import { NewsPost } from '../types/store';
 import { BookImage } from './BookImage';
@@ -8,6 +8,7 @@ interface NewsPageProps {
   posts: NewsPost[];
   loading: boolean;
   isAdmin: boolean;
+  focusedPostId?: string | null;
   onEditNewsInAdmin: () => void;
   onNavigatePath: (path: string) => void;
 }
@@ -16,9 +17,21 @@ export const NewsPage: React.FC<NewsPageProps> = ({
   posts,
   loading,
   isAdmin,
+  focusedPostId,
   onEditNewsInAdmin,
   onNavigatePath,
 }) => {
+  useEffect(() => {
+    if (loading || !focusedPostId) return;
+    const timer = window.setTimeout(() => {
+      const target = document.getElementById(`news-${focusedPostId}`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [loading, focusedPostId, posts]);
+
   return (
     <main className="max-w-[1040px] mx-auto px-3.5 sm:px-8 py-8 sm:py-12 space-y-8 sm:space-y-10">
       {/* Page Header */}
@@ -62,11 +75,18 @@ export const NewsPage: React.FC<NewsPageProps> = ({
         </div>
       ) : (
         <div className="space-y-10 sm:space-y-12">
-          {posts.map((post) => (
-            <article
-              key={post.id}
-              className="bg-white border border-[#E5E1D8] rounded-xl overflow-hidden"
-            >
+          {posts.map((post) => {
+            const isFocused = Boolean(focusedPostId && post.id === focusedPostId);
+            return (
+              <article
+                key={post.id}
+                id={`news-${post.id}`}
+                className={`bg-white border rounded-xl overflow-hidden scroll-mt-24 transition-shadow ${
+                  isFocused
+                    ? 'border-[#7A3222] ring-1 ring-[#7A3222]/25'
+                    : 'border-[#E5E1D8]'
+                }`}
+              >
               {post.coverImage && (
                 <div className="aspect-[16/7] w-full overflow-hidden bg-[#EFECE5] border-b border-[#E5E1D8]">
                   <BookImage
@@ -101,7 +121,8 @@ export const NewsPage: React.FC<NewsPageProps> = ({
                 />
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </main>

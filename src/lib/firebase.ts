@@ -1,12 +1,61 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export async function uploadBookCoverImage(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, WebP, or AVIF).');
+  }
+  const maxBytes = 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error('Image file must be 10 MB or smaller.');
+  }
+
+  const safeBaseName = file.name
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'cover.jpg';
+  const objectPath = `covers/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${safeBaseName}`;
+  const storageRef = ref(storage, objectPath);
+
+  try {
+    const snapshot = await uploadBytes(storageRef, file, {
+      contentType: file.type,
+    });
+    const downloadUrl = await getDownloadURL(snapshot.ref);
+    if (downloadUrl.length > 2000) {
+      throw new Error('Generated storage URL exceeds the 2,000-character limit.');
+    }
+    return downloadUrl;
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+      throw new Error(
+        'Firebase Storage denied the upload. Enable Firebase Storage and allow authenticated admin writes to /covers in Firebase Console.'
+      );
+    }
+    if (code === 'storage/bucket-not-found' || code === 'storage/project-not-found') {
+      throw new Error(
+        'Firebase Storage bucket is not initialized yet. Click Get Started under Storage in Firebase Console.'
+      );
+    }
+    throw err instanceof Error
+      ? err
+      : new Error('Could not upload cover image to Firebase Storage.');
+  }
+}
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'kevin.santhosh@gmail.com';
 export const BOOTSTRAPPED_ADMIN_EMAILS = [

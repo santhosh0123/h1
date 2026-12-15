@@ -4,11 +4,13 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Library,
+  ExternalLink,
+  ShoppingBag,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { BookProduct, HeroScrimOption, StorefrontSettings } from '../types/store';
+import { resolveBookBuyLinks } from '../utils/buyingLinks';
 import {
   CoverHeroPalette,
   extractPaletteFromImageElement,
@@ -23,7 +25,7 @@ interface BookCoverHeroProps {
   onSelectShowcaseIndex?: (idx: number) => void;
   onExploreBook: (book: BookProduct) => void;
   onMeetAuthor: (book: BookProduct) => void;
-  onMorePublications: () => void;
+  onMorePublications?: () => void;
 }
 
 function parsePlateColor(uri: string): string {
@@ -46,31 +48,41 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
   const [parallaxOffset, setParallaxOffset] = useState(0);
   const [dynamicPalette, setDynamicPalette] = useState<CoverHeroPalette | null>(null);
   const [bgError, setBgError] = useState(false);
+  const [pageImgError, setPageImgError] = useState(false);
+  const [coverImgError, setCoverImgError] = useState(false);
   const [editionModalOpen, setEditionModalOpen] = useState(false);
+  const [buyModalOpen, setBuyModalOpen] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
 
-  const coverSrc = book.images[0] || '';
-  const isPlateCover = !coverSrc || coverSrc.startsWith('plate://') || bgError;
+  const heroBgSrc = book.heroBackgroundImage?.trim() || book.images[0] || '';
+  const heroPageSrc = !pageImgError ? book.heroPageImage?.trim() || '' : '';
+  const heroCoverSrc = !coverImgError ? book.heroCoverImage?.trim() || '' : '';
+  const hasForegroundShowcase = Boolean(heroPageSrc || heroCoverSrc);
+  const isPlateCover = !heroBgSrc || heroBgSrc.startsWith('plate://') || bgError;
   const fallbackPalette = useMemo(() => getBookCoverPalette(book), [book]);
   const palette = dynamicPalette ?? fallbackPalette;
 
   useEffect(() => {
     setDynamicPalette(null);
     setBgError(false);
+    setPageImgError(false);
+    setCoverImgError(false);
     setEditionModalOpen(false);
-  }, [book.id, coverSrc]);
+    setBuyModalOpen(false);
+  }, [book.id, heroBgSrc, book.heroPageImage, book.heroCoverImage]);
 
   useEffect(() => {
-    if (!editionModalOpen) return;
+    if (!editionModalOpen && !buyModalOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setEditionModalOpen(false);
+        setBuyModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [editionModalOpen]);
+  }, [editionModalOpen, buyModalOpen]);
 
   // Subtle background scroll parallax (compositor transform only, respects reduced motion)
   useEffect(() => {
@@ -134,7 +146,7 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
   const pubYear = book.publicationYear || 2026;
   const publisherName = book.publisher?.trim() || 'h1 Publishing';
   const authorName = book.author?.trim() || 'h1 Publishing Editorial';
-  const plateBgColor = parsePlateColor(coverSrc);
+  const plateBgColor = parsePlateColor(heroBgSrc);
 
   // Resolved Hero & Modal Customization Settings
   const heroStyle = storefrontSettings?.heroStyle === 'modal' ? 'modal' : 'editorial';
@@ -148,25 +160,42 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
   const heroShowAuthorBtn = storefrontSettings?.heroShowAuthorBtn !== false;
   const heroAuthorBtnLabel = storefrontSettings?.heroAuthorBtnLabel?.trim() || 'Meet the Author';
   const heroShowMoreBtn = storefrontSettings?.heroShowMoreBtn !== false;
-  const heroMoreBtnLabel = storefrontSettings?.heroMoreBtnLabel?.trim() || 'More Publications';
+  const rawMoreLabel = storefrontSettings?.heroMoreBtnLabel?.trim() || '';
+  const heroBuyBtnLabel =
+    !rawMoreLabel || rawMoreLabel === 'More Publications' ? 'Buy Book' : rawMoreLabel;
   const heroShowMeta = storefrontSettings?.heroShowMeta !== false;
   const heroShowDescription = storefrontSettings?.heroShowDescription !== false;
   const customEyebrow = book.heroEyebrow?.trim();
-  const displayHeroText = book.heroSubtitle?.trim() || book.description;
+  const heroTagline = book.heroTagline?.trim() || '';
+  const displayHeroText = book.heroSubtitle?.trim() || '';
+  const buyLinks = useMemo(
+    () => resolveBookBuyLinks(book, storefrontSettings),
+    [book, storefrontSettings]
+  );
 
-  const scrimBottomGradient =
-    resolvedScrim === 'light'
-      ? `linear-gradient(to top, ${palette.scrimTint} 4%, rgba(15,14,13,0.28) 42%, rgba(15,14,13,0.06) 100%)`
+  const scrimBottomGradient = hasForegroundShowcase
+    ? resolvedScrim === 'light'
+      ? 'linear-gradient(to top, rgba(14,12,10,0.28) 0%, transparent 38%)'
       : resolvedScrim === 'deep'
-      ? `linear-gradient(to top, rgba(10,10,9,0.92) 12%, ${palette.scrimTint} 56%, rgba(10,10,9,0.34) 100%)`
-      : `linear-gradient(to top, ${palette.scrimTint} 8%, rgba(15,14,13,0.48) 46%, rgba(15,14,13,0.12) 100%)`;
+      ? 'linear-gradient(to top, rgba(10,10,9,0.68) 0%, rgba(10,10,9,0.28) 38%, rgba(10,10,9,0.14) 100%)'
+      : 'linear-gradient(to top, rgba(14,12,10,0.42) 0%, rgba(14,12,10,0.08) 28%, transparent 55%)'
+    : resolvedScrim === 'light'
+    ? `linear-gradient(to top, ${palette.scrimTint} 4%, rgba(15,14,13,0.28) 42%, rgba(15,14,13,0.06) 100%)`
+    : resolvedScrim === 'deep'
+    ? `linear-gradient(to top, rgba(10,10,9,0.92) 12%, ${palette.scrimTint} 56%, rgba(10,10,9,0.34) 100%)`
+    : `linear-gradient(to top, ${palette.scrimTint} 8%, rgba(15,14,13,0.48) 46%, rgba(15,14,13,0.12) 100%)`;
 
-  const scrimSideGradient =
-    resolvedScrim === 'light'
-      ? 'linear-gradient(to right, rgba(14,13,12,0.45) 0%, rgba(14,13,12,0.18) 44%, transparent 78%)'
+  const scrimSideGradient = hasForegroundShowcase
+    ? resolvedScrim === 'light'
+      ? 'linear-gradient(to right, rgba(14,12,10,0.48) 0%, rgba(14,12,10,0.20) 38%, transparent 65%)'
       : resolvedScrim === 'deep'
-      ? 'linear-gradient(to right, rgba(12,11,10,0.86) 0%, rgba(12,11,10,0.48) 54%, transparent 88%)'
-      : 'linear-gradient(to right, rgba(14,13,12,0.72) 0%, rgba(14,13,12,0.34) 48%, transparent 82%)';
+      ? 'linear-gradient(to right, rgba(12,11,10,0.86) 0%, rgba(12,11,10,0.50) 44%, transparent 72%)'
+      : 'linear-gradient(to right, rgba(14,12,10,0.72) 0%, rgba(14,12,10,0.36) 40%, transparent 68%)'
+    : resolvedScrim === 'light'
+    ? 'linear-gradient(to right, rgba(14,13,12,0.45) 0%, rgba(14,13,12,0.18) 44%, transparent 78%)'
+    : resolvedScrim === 'deep'
+    ? 'linear-gradient(to right, rgba(12,11,10,0.86) 0%, rgba(12,11,10,0.48) 54%, transparent 88%)'
+    : 'linear-gradient(to right, rgba(14,13,12,0.72) 0%, rgba(14,13,12,0.34) 48%, transparent 82%)';
 
   const handlePrimaryExplore = () => {
     if (heroExploreAction === 'modal') {
@@ -196,9 +225,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
       >
         {!isPlateCover ? (
           <img
-            key={coverSrc}
-            src={coverSrc}
-            alt={`${book.title} cover artwork`}
+            key={heroBgSrc}
+            src={heroBgSrc}
+            alt={`${book.title} hero background`}
             referrerPolicy="no-referrer"
             onError={() => setBgError(true)}
             onLoad={(e) => {
@@ -237,19 +266,21 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
         )}
       </div>
 
-      {/* Subtle Animated Ambient Gradient Overlay (preserves cover colors & identity) */}
-      <div
-        aria-hidden="true"
-        className="hero-ambient-drift absolute inset-0 pointer-events-none"
-        style={{
-          background: `radial-gradient(ellipse at 78% 28%, transparent 25%, ${palette.scrimTint} 95%)`,
-        }}
-      />
+      {/* Subtle Ambient Vignette when single-image mode */}
+      {!hasForegroundShowcase && (
+        <div
+          aria-hidden="true"
+          className="hero-ambient-drift absolute inset-0 pointer-events-none"
+          style={{
+            background: `radial-gradient(ellipse at 78% 28%, transparent 25%, ${palette.scrimTint} 95%)`,
+          }}
+        />
+      )}
 
       {/* Top Scrim for Transparent Navbar Legibility */}
       <div
         aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/65 via-black/30 to-transparent pointer-events-none"
+        className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/60 via-black/25 to-transparent pointer-events-none"
       />
 
       {/* Bottom & Left Contrast Scrims for Editorial Typography */}
@@ -264,23 +295,33 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
         style={{ background: scrimSideGradient }}
       />
 
-      {/* Hero Composition (Editorial Bottom Overlay OR Centered Glass Hero Modal) */}
+      {/* Hero Composition (3-Element Layered Stage OR Editorial Bottom Overlay) */}
       <div
-        className={`relative z-10 w-full max-w-[1360px] mx-auto px-4 sm:px-8 pt-28 sm:pt-32 ${
-          heroStyle === 'modal' ? 'pb-12 sm:pb-16' : 'pb-10 sm:pb-14 lg:pb-16'
+        className={`relative z-10 w-full max-w-[1400px] mx-auto px-4 sm:px-8 pt-24 sm:pt-28 ${
+          hasForegroundShowcase
+            ? 'pb-6 sm:pb-10 lg:pb-12'
+            : heroStyle === 'modal'
+            ? 'pb-12 sm:pb-16'
+            : 'pb-10 sm:pb-14 lg:pb-16'
         }`}
       >
         <div
-          className={`flex flex-col lg:flex-row ${
-            heroStyle === 'modal' ? 'lg:items-center' : 'lg:items-end'
-          } justify-between gap-8 lg:gap-12`}
+          className={
+            hasForegroundShowcase
+              ? 'grid grid-cols-1 lg:grid-cols-12 items-end gap-8 lg:gap-5'
+              : `flex flex-col lg:flex-row ${
+                  heroStyle === 'modal' ? 'lg:items-center' : 'lg:items-end'
+                } justify-between gap-8 lg:gap-12`
+          }
         >
           {/* Left Typographic Composition */}
           <div
             key={book.id}
-            className={`max-w-3xl space-y-5 sm:space-y-6 select-text ${
+            className={`${
+              hasForegroundShowcase ? 'lg:col-span-5 lg:pb-4' : 'max-w-3xl'
+            } space-y-5 sm:space-y-6 select-text ${
               heroStyle === 'modal'
-                ? 'p-6 sm:p-9 lg:p-10 rounded-2xl border border-white/20 bg-black/45 backdrop-blur-xl shadow-2xl'
+                ? 'p-6 sm:p-8 lg:p-9 rounded-2xl border border-white/20 bg-black/45 backdrop-blur-xl shadow-2xl'
                 : ''
             }`}
           >
@@ -308,7 +349,7 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
               </div>
             )}
 
-            {/* Book Title & Author */}
+            {/* Book Title, Author & Tagline */}
             <div className="hero-fade-in-delay-1 space-y-2.5 sm:space-y-3">
               <h1 className="font-serif text-4xl sm:text-5xl md:text-6xl lg:text-[4.25rem] font-semibold text-[#FAF8F4] leading-[1.04] tracking-tight drop-shadow-[0_2px_18px_rgba(0,0,0,0.45)]">
                 {book.title}
@@ -316,6 +357,11 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
               <p className="font-serif italic text-lg sm:text-2xl text-[#EAE4D8]/95">
                 by {authorName}
               </p>
+              {heroTagline && (
+                <p className="text-base sm:text-xl font-medium text-[#FAF8F4]/95 tracking-tight leading-snug pt-0.5 max-w-2xl">
+                  {heroTagline}
+                </p>
+              )}
             </div>
 
             {/* Short Compelling Description */}
@@ -356,21 +402,112 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                 </button>
               )}
 
-              {heroShowMoreBtn && (
-                <button
-                  type="button"
-                  onClick={onMorePublications}
-                  className="min-h-[48px] px-5 py-3 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md text-sm font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <Library className="w-4 h-4 opacity-85" strokeWidth={1.75} />
-                  <span>{heroMoreBtnLabel}</span>
-                </button>
+              {heroShowMoreBtn && buyLinks.length > 0 && (
+                buyLinks.length === 1 ? (
+                  <a
+                    href={buyLinks[0].url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[48px] px-5 py-3 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md text-sm font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <ShoppingBag className="w-4 h-4 opacity-85" strokeWidth={1.75} />
+                    <span>{heroBuyBtnLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-75" strokeWidth={1.75} />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setBuyModalOpen(true)}
+                    className="min-h-[48px] px-5 py-3 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md text-sm font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <ShoppingBag className="w-4 h-4 opacity-85" strokeWidth={1.75} />
+                    <span>{heroBuyBtnLabel}</span>
+                  </button>
+                )
               )}
             </div>
           </div>
 
-          {/* Right Bottom Edition Switcher (Home Showcase Only) */}
-          {hasMultipleShowcase && showcaseBooks && onSelectShowcaseIndex && (
+          {/* Right Foreground Visual Stage: Open Book Page + Standing Book Cover (Transparent PNGs) */}
+          {hasForegroundShowcase && (
+            <div className="lg:col-span-7 flex flex-col items-stretch justify-end gap-4">
+              <div className="flex items-end justify-center lg:justify-end gap-3 sm:gap-5">
+                {heroPageSrc && (
+                  <img
+                    src={heroPageSrc}
+                    alt={`${book.title} open page preview`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPageImgError(true)}
+                    className={`${
+                      heroCoverSrc
+                        ? 'w-[55%] max-w-[520px] max-h-[34vh] sm:max-h-[44vh] lg:max-h-[54vh]'
+                        : 'w-[90%] max-w-[560px] max-h-[44vh] sm:max-h-[54vh]'
+                    } h-auto object-contain object-bottom pointer-events-none select-none`}
+                  />
+                )}
+                {heroCoverSrc && (
+                  <img
+                    src={heroCoverSrc}
+                    alt={`${book.title} standing cover`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setCoverImgError(true)}
+                    className={`${
+                      heroPageSrc
+                        ? 'w-[41%] max-w-[360px] max-h-[40vh] sm:max-h-[52vh] lg:max-h-[64vh]'
+                        : 'w-[74%] max-w-[380px] max-h-[54vh] lg:max-h-[64vh]'
+                    } h-auto object-contain object-bottom pointer-events-none select-none`}
+                  />
+                )}
+              </div>
+
+              {hasMultipleShowcase && showcaseBooks && onSelectShowcaseIndex && (
+                <div className="flex items-center justify-between sm:justify-end gap-4 pt-1 shrink-0">
+                  <div className="flex items-center gap-2">
+                    {showcaseBooks.map((item, idx) => {
+                      const isActive = idx === activeShowcaseIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onSelectShowcaseIndex(idx)}
+                          aria-label={`Feature ${item.title}`}
+                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                            isActive ? 'w-8 bg-white' : 'w-2.5 bg-white/40 hover:bg-white/75'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono tabular-nums text-white/75 mr-1">
+                      {String(activeShowcaseIndex + 1).padStart(2, '0')} /{' '}
+                      {String(totalShowcase).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={goPrev}
+                      aria-label="Previous featured book cover"
+                      className="w-11 h-11 rounded-full border border-white/25 bg-black/30 hover:bg-black/55 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={goNext}
+                      aria-label="Next featured book cover"
+                      className="w-11 h-11 rounded-full border border-white/25 bg-black/30 hover:bg-black/55 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Right Bottom Edition Switcher (Home Showcase Only, when single-image mode) */}
+          {!hasForegroundShowcase && hasMultipleShowcase && showcaseBooks && onSelectShowcaseIndex && (
             <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 lg:pb-1 shrink-0">
               <div className="flex items-center gap-2">
                 {showcaseBooks.map((item, idx) => {
@@ -505,6 +642,63 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                 <span>View Full Dossier &amp; Plates</span>
                 <ArrowDown className="w-4 h-4" />
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Buy Options Modal when multiple retailers are available */}
+      {buyModalOpen && buyLinks.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hero-buy-modal-title"
+          onClick={() => setBuyModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 select-text"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#FAFAF8] text-[#161615] border border-[#E5E1D8] rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#E5E1D8] pb-4">
+              <div className="space-y-1">
+                <p className="text-xs uppercase tracking-[0.14em] text-[#736E65] font-medium">
+                  Available Booksellers
+                </p>
+                <h2
+                  id="hero-buy-modal-title"
+                  className="font-serif text-2xl font-semibold text-[#161615]"
+                >
+                  {book.title}
+                </h2>
+                <p className="font-serif italic text-sm text-[#5A5751]">by {authorName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBuyModalOpen(false)}
+                aria-label="Close purchase links"
+                className="w-9 h-9 rounded-lg border border-[#D8D3C8] text-[#5A5751] hover:text-[#161615] hover:bg-[#F3F1EC] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {buyLinks.map((item) => (
+                <a
+                  key={`${item.label}-${item.url}`}
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[48px] px-4 py-3 rounded-xl border border-[#D8D3C8] bg-white hover:border-[#161615] hover:bg-[#F3F1EC] text-sm font-medium text-[#161615] flex items-center justify-between gap-3 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <ShoppingBag className="w-4 h-4 text-[#B83B28]" strokeWidth={1.75} />
+                    <span>{item.label}</span>
+                  </span>
+                  <ExternalLink className="w-4 h-4 text-[#736E65]" />
+                </a>
+              ))}
             </div>
           </div>
         </div>

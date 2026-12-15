@@ -44,8 +44,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title', 'description', 'regularPrice', 'offerPrice',
           'category', 'images', 'isActive', 'author', 'isbn', 'format',
-          'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl',
-          'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroSubtitle', 'heroScrim',
+          'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl', 'buyLinks',
+          'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroTagline', 'heroSubtitle', 'heroScrim',
+          'heroBackgroundImage', 'heroPageImage', 'heroCoverImage', 'slug',
           'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
@@ -64,6 +65,20 @@ service cloud.firestore {
         && (!('publisher' in data) || (data.publisher is string && data.publisher.size() <= 120))
         && (!('amazonUrl' in data) || (data.amazonUrl is string && data.amazonUrl.size() <= 600))
         && (!('secondaryUrl' in data) || (data.secondaryUrl is string && data.secondaryUrl.size() <= 600))
+        && (!('buyLinks' in data) || (
+          data.buyLinks is list
+          && data.buyLinks.size() <= 6
+          && (
+            data.buyLinks.size() == 0
+            || (
+              data.buyLinks[0] is map
+              && data.buyLinks[0].keys().hasAll(['label', 'url'])
+              && data.buyLinks[0].keys().hasOnly(['label', 'url'])
+              && data.buyLinks[0].label is string && data.buyLinks[0].label.size() >= 1 && data.buyLinks[0].label.size() <= 80
+              && data.buyLinks[0].url is string && data.buyLinks[0].url.size() >= 1 && data.buyLinks[0].url.size() <= 600
+            )
+          )
+        ))
         && (!('showProductionSpecs' in data) || data.showProductionSpecs is bool)
         && (!('productionSpecs' in data) || (
           data.productionSpecs is list
@@ -80,8 +95,13 @@ service cloud.firestore {
           )
         ))
         && (!('heroEyebrow' in data) || (data.heroEyebrow is string && data.heroEyebrow.size() <= 160))
+        && (!('heroTagline' in data) || (data.heroTagline is string && data.heroTagline.size() <= 240))
         && (!('heroSubtitle' in data) || (data.heroSubtitle is string && data.heroSubtitle.size() <= 600))
         && (!('heroScrim' in data) || (data.heroScrim in ['default', 'light', 'balanced', 'deep']))
+        && (!('heroBackgroundImage' in data) || (data.heroBackgroundImage is string && data.heroBackgroundImage.size() <= 2000))
+        && (!('heroPageImage' in data) || (data.heroPageImage is string && data.heroPageImage.size() <= 2000))
+        && (!('heroCoverImage' in data) || (data.heroCoverImage is string && data.heroCoverImage.size() <= 2000))
+        && (!('slug' in data) || (data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9-]+$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -102,7 +122,10 @@ service cloud.firestore {
           'heroStyle', 'heroScrim', 'heroExploreLabel', 'heroExploreAction',
           'heroShowAuthorBtn', 'heroAuthorBtnLabel', 'heroShowMoreBtn', 'heroMoreBtnLabel',
           'heroShowMeta', 'heroShowDescription',
-          'carouselBookIds', 'updatedAt'
+          'carouselBookIds', 'homeCategoryOrder',
+          'homeNewsletterEnabled', 'homeNewsletterEyebrow', 'homeNewsletterTitle',
+          'homeNewsletterDescription', 'homeNewsletterCtaLabel', 'homeNewsletterNewsId', 'homeNewsletterPosition',
+          'updatedAt'
         ])
         && data.directBagEnabled is bool
         && data.amazonEnabled is bool
@@ -145,6 +168,18 @@ service cloud.firestore {
           && data.carouselBookIds.size() <= 10
           && (data.carouselBookIds.size() == 0 || (data.carouselBookIds[0] is string && data.carouselBookIds[0].size() >= 1 && data.carouselBookIds[0].size() <= 128))
         ))
+        && (!('homeCategoryOrder' in data) || (
+          data.homeCategoryOrder is list
+          && data.homeCategoryOrder.size() <= 25
+          && (data.homeCategoryOrder.size() == 0 || (data.homeCategoryOrder[0] is string && data.homeCategoryOrder[0].size() >= 1 && data.homeCategoryOrder[0].size() <= 80))
+        ))
+        && (!('homeNewsletterEnabled' in data) || data.homeNewsletterEnabled is bool)
+        && (!('homeNewsletterEyebrow' in data) || (data.homeNewsletterEyebrow is string && data.homeNewsletterEyebrow.size() <= 80))
+        && (!('homeNewsletterTitle' in data) || (data.homeNewsletterTitle is string && data.homeNewsletterTitle.size() <= 160))
+        && (!('homeNewsletterDescription' in data) || (data.homeNewsletterDescription is string && data.homeNewsletterDescription.size() <= 400))
+        && (!('homeNewsletterCtaLabel' in data) || (data.homeNewsletterCtaLabel is string && data.homeNewsletterCtaLabel.size() <= 60))
+        && (!('homeNewsletterNewsId' in data) || (data.homeNewsletterNewsId is string && data.homeNewsletterNewsId.size() <= 128))
+        && (!('homeNewsletterPosition' in data) || (data.homeNewsletterPosition in ['top', 'bottom']))
         && data.updatedAt is timestamp;
     }
 
@@ -235,8 +270,9 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'regularPrice', 'offerPrice',
           'category', 'images', 'isActive', 'author', 'isbn', 'format',
-          'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl',
-          'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroSubtitle', 'heroScrim',
+          'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl', 'buyLinks',
+          'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroTagline', 'heroSubtitle', 'heroScrim',
+          'heroBackgroundImage', 'heroPageImage', 'heroCoverImage', 'slug',
           'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(productId);

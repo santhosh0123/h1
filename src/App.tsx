@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Mail } from 'lucide-react';
+import { ArrowRight, Mail, Newspaper } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
 import { AccountPage } from './components/AccountPage';
 import { AdminPortal } from './components/AdminPortal';
@@ -30,6 +30,7 @@ import {
 import {
   AppView,
   BookProduct,
+  getBookSlug,
   NewsPost,
   PromoSlide,
   slugifyAuthorName,
@@ -86,9 +87,13 @@ function parsePathname(pathname: string): ParsedRoute {
 
 function pushAppUrl(path: string) {
   if (typeof window === 'undefined') return;
-  const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
-  if (window.location.pathname !== normalized) {
-    window.history.pushState({}, '', normalized);
+  const [rawPath, hashPart] = path.split('#');
+  const normalizedPath =
+    rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath || '/';
+  const nextUrl = hashPart ? `${normalizedPath}#${hashPart}` : normalizedPath;
+  const currentUrl = `${window.location.pathname}${window.location.hash}`;
+  if (currentUrl !== nextUrl) {
+    window.history.pushState({}, '', nextUrl);
   }
 }
 
@@ -108,6 +113,11 @@ export default function App() {
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(
     initialRoute.authorSlug
   );
+  const [focusedNewsId, setFocusedNewsId] = useState<string | null>(() => {
+    if (typeof window === 'undefined' || initialRoute.view !== 'news') return null;
+    const raw = window.location.hash.replace(/^#/, '').trim();
+    return raw ? decodeURIComponent(raw) : null;
+  });
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
@@ -135,6 +145,10 @@ export default function App() {
       setView(parsed.view);
       setSelectedBookSlug(parsed.bookSlug);
       setSelectedAuthorSlug(parsed.authorSlug);
+      const rawHash = window.location.hash.replace(/^#/, '').trim();
+      setFocusedNewsId(
+        parsed.view === 'news' && rawHash ? decodeURIComponent(rawHash) : null
+      );
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('popstate', handlePopState);
@@ -252,15 +266,71 @@ export default function App() {
       existing.push(book);
       groups.set(book.category, existing);
     }
-    return Array.from(groups.entries());
-  }, [activeStorefrontBooks]);
+    const entries = Array.from(groups.entries());
+    const configuredOrder = storefrontSettings.homeCategoryOrder || [];
+    if (configuredOrder.length === 0) {
+      return entries;
+    }
+
+    const orderIndex = new Map<string, number>();
+    configuredOrder.forEach((cat, idx) => {
+      const normalized = cat.trim().toLowerCase();
+      if (normalized && !orderIndex.has(normalized)) {
+        orderIndex.set(normalized, idx);
+      }
+    });
+
+    return entries.sort(([catA], [catB]) => {
+      const idxA = orderIndex.get(catA.trim().toLowerCase());
+      const idxB = orderIndex.get(catB.trim().toLowerCase());
+      if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      return 0;
+    });
+  }, [activeStorefrontBooks, storefrontSettings.homeCategoryOrder]);
+
+  const homeNewsletterData = useMemo(() => {
+    if (!storefrontSettings.homeNewsletterEnabled) return null;
+    const targetId = storefrontSettings.homeNewsletterNewsId?.trim();
+    const matchedPost = targetId
+      ? publicNewsPosts.find((p) => p.id === targetId) ?? publicNewsPosts[0] ?? null
+      : publicNewsPosts[0] ?? null;
+
+    const eyebrow =
+      storefrontSettings.homeNewsletterEyebrow.trim() || 'Press Dispatch';
+    const title =
+      storefrontSettings.homeNewsletterTitle.trim() || matchedPost?.title || '';
+    const description =
+      storefrontSettings.homeNewsletterDescription.trim() ||
+      matchedPost?.summary?.trim() ||
+      '';
+    const ctaLabel =
+      storefrontSettings.homeNewsletterCtaLabel.trim() || 'Read Dispatch';
+
+    if (!title && !matchedPost) return null;
+
+    return {
+      eyebrow,
+      title,
+      description,
+      ctaLabel,
+      publishedDate: matchedPost?.publishedDate || '',
+      postId: matchedPost?.id,
+      position:
+        storefrontSettings.homeNewsletterPosition === 'bottom' ? 'bottom' : 'top',
+    };
+  }, [storefrontSettings, publicNewsPosts]);
 
   const selectedBook = useMemo(() => {
     if (!selectedBookSlug) return null;
     const target = selectedBookSlug.toLowerCase();
     return (
       effectiveCatalog.find(
-        (b) => slugifyBookTitle(b.title) === target || b.id.toLowerCase() === target
+        (b) =>
+          getBookSlug(b).toLowerCase() === target ||
+          slugifyBookTitle(b.title) === target ||
+          b.id.toLowerCase() === target
       ) ??
       activeStorefrontBooks[0] ??
       null
@@ -290,9 +360,7 @@ export default function App() {
       id: book.id,
       eyebrow: `${book.category} · ${book.publicationYear || 2026}`,
       headline: book.title,
-      subtitle: book.author
-        ? `by ${book.author} — ${book.description}`
-        : book.description,
+      subtitle: '',
       ctaLabel: 'Explore the Edition',
       targetProductId: book.id,
       image: book.images[0] || '',
@@ -328,6 +396,7 @@ export default function App() {
     if (resolvedView === 'contact') {
       setSelectedAuthorSlug(null);
     }
+    setFocusedNewsId(null);
 
     setView(resolvedView);
     if (resolvedView === 'home') pushAppUrl('/');
@@ -342,16 +411,31 @@ export default function App() {
   };
 
   const handleNavigatePath = (rawPath: string) => {
-    const parsed = parsePathname(rawPath);
+    const [pathOnly, hashOnly] = rawPath.split('#');
+    const parsed = parsePathname(pathOnly);
     if (parsed.view === 'admin' && !isAdmin) {
       handleNavigate('account');
       return;
     }
     setSelectedBookSlug(parsed.bookSlug);
     setSelectedAuthorSlug(parsed.authorSlug);
+    setFocusedNewsId(
+      parsed.view === 'news' && hashOnly ? decodeURIComponent(hashOnly) : null
+    );
     setView(parsed.view);
     pushAppUrl(rawPath.startsWith('/') ? rawPath : `/${rawPath}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!(parsed.view === 'news' && hashOnly)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleOpenNewsletterNews = (postId?: string) => {
+    setFocusedNewsId(postId || null);
+    setView('news');
+    pushAppUrl(postId ? `/news#${encodeURIComponent(postId)}` : '/news');
+    if (!postId) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleEditNewsInAdmin = () => {
@@ -363,7 +447,7 @@ export default function App() {
   };
 
   const handleSelectBook = (book: BookProduct, scrollToDetails = false) => {
-    const slug = slugifyBookTitle(book.title);
+    const slug = getBookSlug(book);
     setSelectedBookSlug(slug);
     setView('product');
     pushAppUrl(`/books/${slug}`);
@@ -486,8 +570,61 @@ export default function App() {
               />
             )}
 
+            {/* Customizable Press Newsletter Spotlight (Top Placement) */}
+            {homeNewsletterData && homeNewsletterData.position === 'top' && (
+              <section
+                aria-label={homeNewsletterData.eyebrow}
+                className="max-w-[1280px] mx-auto px-3.5 sm:px-8 pt-6 sm:pt-8"
+              >
+                <div className="bg-[#F3F1EC] border border-[#E5E1D8] rounded-xl px-5 py-4 sm:px-7 sm:py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[#7A3222]">
+                      <Newspaper className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>{homeNewsletterData.eyebrow}</span>
+                      {homeNewsletterData.publishedDate && (
+                        <>
+                          <span className="text-[#8A8479]">·</span>
+                          <time
+                            dateTime={homeNewsletterData.publishedDate}
+                            className="text-[#6B665D] tabular-nums"
+                          >
+                            {homeNewsletterData.publishedDate}
+                          </time>
+                        </>
+                      )}
+                    </div>
+
+                    <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#161615] leading-snug">
+                      {homeNewsletterData.title}
+                    </h2>
+
+                    {homeNewsletterData.description && (
+                      <p className="text-xs sm:text-sm text-[#5A5751] leading-relaxed line-clamp-2 max-w-3xl">
+                        {homeNewsletterData.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewsletterNews(homeNewsletterData.postId)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium bg-[#161615] hover:bg-[#7A3222] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                  >
+                    <span>{homeNewsletterData.ctaLabel}</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+              </section>
+            )}
+
             {/* Category Carousels */}
-            <div className="max-w-[1280px] mx-auto px-3.5 sm:px-8 pt-4 sm:pt-6 pb-10 sm:pb-14">
+            <div
+              className={`max-w-[1280px] mx-auto px-3.5 sm:px-8 pt-4 sm:pt-6 ${
+                homeNewsletterData && homeNewsletterData.position === 'bottom'
+                  ? 'pb-6 sm:pb-8'
+                  : 'pb-10 sm:pb-14'
+              }`}
+            >
               {catalogLoading ? (
                 <div className="py-16 text-center text-sm text-[#6B665D]">
                   Loading h1 Publishing archive...
@@ -512,6 +649,53 @@ export default function App() {
                 ))
               )}
             </div>
+
+            {/* Customizable Press Newsletter Spotlight (Bottom Placement) */}
+            {homeNewsletterData && homeNewsletterData.position === 'bottom' && (
+              <section
+                aria-label={homeNewsletterData.eyebrow}
+                className="max-w-[1280px] mx-auto px-3.5 sm:px-8 pb-10 sm:pb-14"
+              >
+                <div className="bg-[#F3F1EC] border border-[#E5E1D8] rounded-xl px-5 py-4 sm:px-7 sm:py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[#7A3222]">
+                      <Newspaper className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>{homeNewsletterData.eyebrow}</span>
+                      {homeNewsletterData.publishedDate && (
+                        <>
+                          <span className="text-[#8A8479]">·</span>
+                          <time
+                            dateTime={homeNewsletterData.publishedDate}
+                            className="text-[#6B665D] tabular-nums"
+                          >
+                            {homeNewsletterData.publishedDate}
+                          </time>
+                        </>
+                      )}
+                    </div>
+
+                    <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#161615] leading-snug">
+                      {homeNewsletterData.title}
+                    </h2>
+
+                    {homeNewsletterData.description && (
+                      <p className="text-xs sm:text-sm text-[#5A5751] leading-relaxed line-clamp-2 max-w-3xl">
+                        {homeNewsletterData.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewsletterNews(homeNewsletterData.postId)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium bg-[#161615] hover:bg-[#7A3222] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                  >
+                    <span>{homeNewsletterData.ctaLabel}</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+              </section>
+            )}
           </main>
         )}
 
@@ -545,6 +729,7 @@ export default function App() {
               posts={publicNewsPosts}
               loading={newsLoading}
               isAdmin={isAdmin}
+              focusedPostId={focusedNewsId}
               onEditNewsInAdmin={handleEditNewsInAdmin}
               onNavigatePath={handleNavigatePath}
             />

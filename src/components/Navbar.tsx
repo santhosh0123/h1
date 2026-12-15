@@ -74,31 +74,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className={headerClass}>
       <div className="max-w-[1360px] mx-auto px-4 sm:px-8 h-16 sm:h-20 flex items-center justify-between gap-4 lg:gap-8">
-        {/* Zone 1: Publisher Logo & Single-Line Wordmark */}
+        {/* Zone 1: Publisher Wordmark */}
         <button
           type="button"
           onClick={() => {
             setMobileMenuOpen(false);
             onNavigate('home');
           }}
-          className={`inline-flex items-center gap-2.5 font-serif text-lg sm:text-xl font-semibold tracking-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 rounded-xs ${
+          className={`font-serif text-lg sm:text-xl font-semibold tracking-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 rounded-xs ${
             isDarkSurface
               ? 'text-[#FAFAF8] focus-visible:ring-white'
               : 'text-[#161615] focus-visible:ring-[#161615]'
           }`}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-            className="w-5 h-5 shrink-0 opacity-90"
-          >
-            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v16H6.5A2.5 2.5 0 0 0 4 21.5V5.5Z" />
-            <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v16h5.5A2.5 2.5 0 0 1 20 21.5V5.5Z" />
-          </svg>
-          <span>h1 Publishing</span>
+          h1 Publishing
         </button>
 
         {/* Zone 2: Minimal Single-Line Navigation Links */}
