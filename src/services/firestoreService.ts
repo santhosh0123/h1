@@ -22,15 +22,26 @@ import {
   OperationType,
 } from '../lib/firebase';
 import {
+  DEFAULT_STOREFRONT_SETTINGS,
+  DEFAULT_TERMS_CONTENT,
+} from '../data/defaults';
+import {
+  coerceIsoTimestamp,
+  mapNewsDoc,
+  mapProductDoc,
+  mapStorefrontSettingsData,
+  parseHeroExploreAction,
+  parseHeroScrim,
+  parseHeroStyle,
+  parseHomeNewsletterPosition,
+  sanitizeFooterTarget,
+} from '../data/mappers';
+import {
   AdminRecord,
   BookHeroScrimOption,
   BookProduct,
   BuyLinkItem,
   CheckoutDetails,
-  HeroExploreActionOption,
-  HeroScrimOption,
-  HeroStyleOption,
-  HomeNewsletterPositionOption,
   NewsPost,
   OrderLineItem,
   OrderRecord,
@@ -39,137 +50,19 @@ import {
   StorefrontSettings,
   UserAccount,
 } from '../types/store';
+import {
+  sanitizeContactEmail,
+  sanitizeExternalHttpUrl,
+  sanitizeImageUrl,
+} from '../utils/urlSanitizer';
 
-export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
-  directBagEnabled: false,
-  amazonEnabled: true,
-  amazonLabel: 'Buy on Amazon',
-  amazonUrlTemplate: '',
-  secondaryEnabled: true,
-  secondaryLabel: 'Buy on Bookshop.org',
-  secondaryUrlTemplate: '',
-  contactEmail: 'press@h1publishing.com',
-  instagramEnabled: true,
-  instagramUrl: 'https://instagram.com/h1publishing',
-  twitterEnabled: true,
-  twitterUrl: 'https://x.com/h1publishing',
-  youtubeEnabled: true,
-  youtubeUrl: 'https://youtube.com/@h1publishing',
-  facebookEnabled: false,
-  facebookUrl: '',
-  linkedinEnabled: false,
-  linkedinUrl: '',
-  threadsEnabled: false,
-  threadsUrl: '',
-  tiktokEnabled: false,
-  tiktokUrl: '',
-  pinterestEnabled: false,
-  pinterestUrl: '',
-  mastodonEnabled: false,
-  mastodonUrl: '',
-  heroStyle: 'editorial',
-  heroScrim: 'balanced',
-  heroExploreLabel: 'Explore the Book',
-  heroExploreAction: 'scroll',
-  heroShowAuthorBtn: true,
-  heroAuthorBtnLabel: 'Meet the Author',
-  heroShowMoreBtn: true,
-  heroMoreBtnLabel: 'Buy Book',
-  heroShowMeta: true,
-  heroShowDescription: true,
-  carouselBookIds: [],
-  homeCategoryOrder: [],
-  homeNewsletterEnabled: true,
-  homeNewsletterEyebrow: 'Press Dispatch',
-  homeNewsletterTitle: '',
-  homeNewsletterDescription: '',
-  homeNewsletterCtaLabel: 'Read Dispatch',
-  homeNewsletterNewsId: '',
-  homeNewsletterPosition: 'top',
-};
+export { DEFAULT_STOREFRONT_SETTINGS, DEFAULT_TERMS_CONTENT };
 
 function toIsoString(val: unknown): string | undefined {
   if (val instanceof Timestamp) {
     return val.toDate().toISOString();
   }
-  if (typeof val === 'string') return val;
-  return undefined;
-}
-
-function mapProductionSpecs(raw: unknown): ProductionSpecItem[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  return raw
-    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
-    .slice(0, 6)
-    .map((entry) => ({
-      title: String(entry.title ?? '').trim().slice(0, 120),
-      detail: String(entry.detail ?? '').trim().slice(0, 400),
-    }))
-    .filter((entry) => entry.title.length > 0 || entry.detail.length > 0);
-}
-
-function mapBuyLinks(raw: unknown): BuyLinkItem[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  return raw
-    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
-    .slice(0, 6)
-    .map((entry) => ({
-      label: String(entry.label ?? '').trim().slice(0, 80),
-      url: String(entry.url ?? '').trim().slice(0, 600),
-    }))
-    .filter((entry) => entry.label.length > 0 && entry.url.length > 0);
-}
-
-function mapBookHeroScrim(raw: unknown): BookHeroScrimOption | undefined {
-  if (raw === 'default' || raw === 'light' || raw === 'balanced' || raw === 'deep') {
-    return raw;
-  }
-  return undefined;
-}
-
-function mapProductDoc(id: string, data: Record<string, unknown>): BookProduct {
-  return {
-    id,
-    title: String(data.title ?? ''),
-    description: String(data.description ?? ''),
-    regularPrice: Number(data.regularPrice ?? 0),
-    offerPrice: Number(data.offerPrice ?? 0),
-    category: String(data.category ?? 'Uncategorized'),
-    images: Array.isArray(data.images) ? data.images.map(String) : [],
-    isActive: Boolean(data.isActive),
-    author: typeof data.author === 'string' ? data.author : undefined,
-    isbn: typeof data.isbn === 'string' ? data.isbn : undefined,
-    format: typeof data.format === 'string' ? data.format : undefined,
-    pages: typeof data.pages === 'number' ? data.pages : undefined,
-    publicationYear:
-      typeof data.publicationYear === 'number' ? data.publicationYear : undefined,
-    publisher: typeof data.publisher === 'string' ? data.publisher : undefined,
-    amazonUrl: typeof data.amazonUrl === 'string' ? data.amazonUrl : undefined,
-    secondaryUrl: typeof data.secondaryUrl === 'string' ? data.secondaryUrl : undefined,
-    buyLinks: mapBuyLinks(data.buyLinks),
-    showProductionSpecs:
-      typeof data.showProductionSpecs === 'boolean' ? data.showProductionSpecs : undefined,
-    productionSpecs: mapProductionSpecs(data.productionSpecs),
-    heroEyebrow: typeof data.heroEyebrow === 'string' ? data.heroEyebrow : undefined,
-    heroTagline: typeof data.heroTagline === 'string' ? data.heroTagline : undefined,
-    heroSubtitle: typeof data.heroSubtitle === 'string' ? data.heroSubtitle : undefined,
-    heroScrim: mapBookHeroScrim(data.heroScrim),
-    heroBackgroundImage:
-      typeof data.heroBackgroundImage === 'string' && data.heroBackgroundImage.trim()
-        ? data.heroBackgroundImage.trim()
-        : undefined,
-    heroPageImage:
-      typeof data.heroPageImage === 'string' && data.heroPageImage.trim()
-        ? data.heroPageImage.trim()
-        : undefined,
-    heroCoverImage:
-      typeof data.heroCoverImage === 'string' && data.heroCoverImage.trim()
-        ? data.heroCoverImage.trim()
-        : undefined,
-    slug: typeof data.slug === 'string' && data.slug.trim() ? data.slug.trim() : undefined,
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
+  return coerceIsoTimestamp(val);
 }
 
 function mapUserDoc(uid: string, data: Record<string, unknown>): UserAccount {
@@ -182,12 +75,19 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserAccount {
     city: typeof data.city === 'string' ? data.city : undefined,
     postalCode: typeof data.postalCode === 'string' ? data.postalCode : undefined,
     role: 'customer',
+    termsAccepted: typeof data.termsAccepted === 'boolean' ? data.termsAccepted : undefined,
+    termsAcceptedVersion:
+      typeof data.termsAcceptedVersion === 'number' ? data.termsAcceptedVersion : undefined,
+    termsAcceptedAt: toIsoString(data.termsAcceptedAt),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
 }
 
-export async function syncUserAccountFromGoogle(user: User): Promise<UserAccount | null> {
+export async function syncUserAccountFromGoogle(
+  user: User,
+  options?: { skipAutoCreateIfMissing?: boolean }
+): Promise<UserAccount | null> {
   if (!user.uid || !user.email || !user.emailVerified) return null;
 
   const path = `users/${user.uid}`;
@@ -202,6 +102,9 @@ export async function syncUserAccountFromGoogle(user: User): Promise<UserAccount
   try {
     const snap = await getDoc(docRef);
     if (!snap.exists()) {
+      if (options?.skipAutoCreateIfMissing) {
+        return null;
+      }
       await setDoc(docRef, {
         uid: user.uid,
         fullName: extractedName,
@@ -221,7 +124,11 @@ export async function syncUserAccountFromGoogle(user: User): Promise<UserAccount
     }
 
     const existingAccount = mapUserDoc(user.uid, snap.data() as Record<string, unknown>);
-    if (!existingAccount.fullName && extractedName) {
+    if (
+      !existingAccount.fullName &&
+      extractedName &&
+      existingAccount.termsAccepted !== false
+    ) {
       await updateDoc(docRef, {
         fullName: extractedName,
         updatedAt: serverTimestamp(),
@@ -229,6 +136,79 @@ export async function syncUserAccountFromGoogle(user: User): Promise<UserAccount
       return { ...existingAccount, fullName: extractedName };
     }
     return existingAccount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function acceptUserTermsAndSyncProfile(
+  user: User,
+  termsVersion: number
+): Promise<UserAccount> {
+  if (!user.uid || !user.email || !user.emailVerified) {
+    throw new Error('Verified Google sign-in is required to accept Terms & Conditions.');
+  }
+
+  const safeVersion = Math.max(1, Math.min(10000, Math.round(termsVersion) || 1));
+  const path = `users/${user.uid}`;
+  const docRef = doc(db, 'users', user.uid);
+  const extractedName = (
+    user.displayName?.trim() ||
+    user.email.split('@')[0] ||
+    'Reader'
+  ).slice(0, 120);
+  const extractedEmail = user.email.trim().slice(0, 160);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      await setDoc(docRef, {
+        uid: user.uid,
+        fullName: extractedName,
+        email: extractedEmail,
+        role: 'customer',
+        termsAccepted: true,
+        termsAcceptedVersion: safeVersion,
+        termsAcceptedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        uid: user.uid,
+        fullName: extractedName,
+        email: extractedEmail,
+        role: 'customer',
+        termsAccepted: true,
+        termsAcceptedVersion: safeVersion,
+        termsAcceptedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const existingAccount = mapUserDoc(user.uid, snap.data() as Record<string, unknown>);
+    const nextVersion = Math.max(
+      safeVersion,
+      existingAccount.termsAcceptedVersion ?? 1
+    );
+    const resolvedFullName = (existingAccount.fullName || extractedName).slice(0, 120);
+
+    await updateDoc(docRef, {
+      fullName: resolvedFullName,
+      termsAccepted: true,
+      termsAcceptedVersion: nextVersion,
+      termsAcceptedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...existingAccount,
+      fullName: resolvedFullName,
+      termsAccepted: true,
+      termsAcceptedVersion: nextVersion,
+      termsAcceptedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -416,13 +396,12 @@ function buildValidatedPayload(input: ProductInput) {
   const regularPrice = Math.max(0.01, Math.min(100000, Number(input.regularPrice) || 0));
   const offerPrice = Math.max(0.01, Math.min(regularPrice, Number(input.offerPrice) || regularPrice));
   const images = input.images
-    .map((url) => url.trim())
+    .map((url) => sanitizeImageUrl(url, 2000))
     .filter(Boolean)
-    .slice(0, 10)
-    .map((url, idx) => (idx === 0 ? url.slice(0, 2000) : url.slice(0, 2000)));
+    .slice(0, 10);
 
   if (images.length === 0) {
-    throw new Error('At least one product image is required.');
+    throw new Error('At least one valid cover or hero image URL is required.');
   }
 
   const payload: Record<string, unknown> = {
@@ -459,18 +438,20 @@ function buildValidatedPayload(input: ProductInput) {
   if (input.publisher && input.publisher.trim()) {
     payload.publisher = input.publisher.trim().slice(0, 120);
   }
-  if (input.amazonUrl && input.amazonUrl.trim()) {
-    payload.amazonUrl = input.amazonUrl.trim().slice(0, 600);
+  const cleanAmazonUrl = sanitizeExternalHttpUrl(input.amazonUrl, 600);
+  if (cleanAmazonUrl) {
+    payload.amazonUrl = cleanAmazonUrl;
   }
-  if (input.secondaryUrl && input.secondaryUrl.trim()) {
-    payload.secondaryUrl = input.secondaryUrl.trim().slice(0, 600);
+  const cleanSecondaryUrl = sanitizeExternalHttpUrl(input.secondaryUrl, 600);
+  if (cleanSecondaryUrl) {
+    payload.secondaryUrl = cleanSecondaryUrl;
   }
   if (input.buyLinks !== undefined) {
     payload.buyLinks = input.buyLinks
       .slice(0, 6)
       .map((item) => ({
         label: String(item.label ?? '').trim().slice(0, 80),
-        url: String(item.url ?? '').trim().slice(0, 600),
+        url: sanitizeExternalHttpUrl(String(item.url ?? ''), 600),
       }))
       .filter((item) => item.label.length > 0 && item.url.length > 0);
   }
@@ -493,7 +474,7 @@ function buildValidatedPayload(input: ProductInput) {
     payload.heroTagline = input.heroTagline.trim().slice(0, 240);
   }
   if (input.heroSubtitle && input.heroSubtitle.trim()) {
-    payload.heroSubtitle = input.heroSubtitle.trim().slice(0, 600);
+    payload.heroSubtitle = input.heroSubtitle.trim().slice(0, 150);
   }
   if (
     input.heroScrim === 'default' ||
@@ -503,14 +484,17 @@ function buildValidatedPayload(input: ProductInput) {
   ) {
     payload.heroScrim = input.heroScrim;
   }
-  if (input.heroBackgroundImage && input.heroBackgroundImage.trim()) {
-    payload.heroBackgroundImage = input.heroBackgroundImage.trim().slice(0, 2000);
+  const cleanHeroBg = sanitizeImageUrl(input.heroBackgroundImage, 2000);
+  if (cleanHeroBg) {
+    payload.heroBackgroundImage = cleanHeroBg;
   }
-  if (input.heroPageImage && input.heroPageImage.trim()) {
-    payload.heroPageImage = input.heroPageImage.trim().slice(0, 2000);
+  const cleanHeroPage = sanitizeImageUrl(input.heroPageImage, 2000);
+  if (cleanHeroPage) {
+    payload.heroPageImage = cleanHeroPage;
   }
-  if (input.heroCoverImage && input.heroCoverImage.trim()) {
-    payload.heroCoverImage = input.heroCoverImage.trim().slice(0, 2000);
+  const cleanHeroCover = sanitizeImageUrl(input.heroCoverImage, 2000);
+  if (cleanHeroCover) {
+    payload.heroCoverImage = cleanHeroCover;
   }
   if (input.slug) {
     const cleanSlug = sanitizeBookSlug(input.slug);
@@ -589,216 +573,16 @@ export async function deleteProduct(id: string): Promise<void> {
 }
 
 function sanitizeSocialUrl(raw: string): string {
-  const trimmed = raw.trim().slice(0, 600);
-  if (!trimmed) return '';
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`.slice(0, 600);
-}
-
-function parseHeroStyle(raw: unknown): HeroStyleOption {
-  return raw === 'modal' ? 'modal' : 'editorial';
-}
-
-function parseHeroScrim(raw: unknown): HeroScrimOption {
-  if (raw === 'light' || raw === 'deep') return raw;
-  return 'balanced';
-}
-
-function parseHeroExploreAction(raw: unknown): HeroExploreActionOption {
-  return raw === 'modal' ? 'modal' : 'scroll';
-}
-
-function parseHomeNewsletterPosition(raw: unknown): HomeNewsletterPositionOption {
-  return raw === 'bottom' ? 'bottom' : 'top';
+  return sanitizeExternalHttpUrl(raw, 600);
 }
 
 export async function fetchStorefrontSettings(): Promise<StorefrontSettings> {
-  const path = 'settings/storefront';
   try {
     const snap = await getDoc(doc(db, 'settings', 'storefront'));
     if (!snap.exists()) {
       return DEFAULT_STOREFRONT_SETTINGS;
     }
-    const data = snap.data() as Record<string, unknown>;
-    return {
-      directBagEnabled:
-        typeof data.directBagEnabled === 'boolean'
-          ? data.directBagEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.directBagEnabled,
-      amazonEnabled:
-        typeof data.amazonEnabled === 'boolean'
-          ? data.amazonEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.amazonEnabled,
-      amazonLabel:
-        typeof data.amazonLabel === 'string' && data.amazonLabel.trim()
-          ? data.amazonLabel
-          : DEFAULT_STOREFRONT_SETTINGS.amazonLabel,
-      amazonUrlTemplate:
-        typeof data.amazonUrlTemplate === 'string'
-          ? data.amazonUrlTemplate
-          : DEFAULT_STOREFRONT_SETTINGS.amazonUrlTemplate,
-      secondaryEnabled:
-        typeof data.secondaryEnabled === 'boolean'
-          ? data.secondaryEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.secondaryEnabled,
-      secondaryLabel:
-        typeof data.secondaryLabel === 'string' && data.secondaryLabel.trim()
-          ? data.secondaryLabel
-          : DEFAULT_STOREFRONT_SETTINGS.secondaryLabel,
-      secondaryUrlTemplate:
-        typeof data.secondaryUrlTemplate === 'string'
-          ? data.secondaryUrlTemplate
-          : DEFAULT_STOREFRONT_SETTINGS.secondaryUrlTemplate,
-      contactEmail:
-        typeof data.contactEmail === 'string'
-          ? data.contactEmail
-          : DEFAULT_STOREFRONT_SETTINGS.contactEmail,
-      instagramEnabled:
-        typeof data.instagramEnabled === 'boolean'
-          ? data.instagramEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.instagramEnabled,
-      instagramUrl:
-        typeof data.instagramUrl === 'string'
-          ? data.instagramUrl
-          : DEFAULT_STOREFRONT_SETTINGS.instagramUrl,
-      twitterEnabled:
-        typeof data.twitterEnabled === 'boolean'
-          ? data.twitterEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.twitterEnabled,
-      twitterUrl:
-        typeof data.twitterUrl === 'string'
-          ? data.twitterUrl
-          : DEFAULT_STOREFRONT_SETTINGS.twitterUrl,
-      youtubeEnabled:
-        typeof data.youtubeEnabled === 'boolean'
-          ? data.youtubeEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.youtubeEnabled,
-      youtubeUrl:
-        typeof data.youtubeUrl === 'string'
-          ? data.youtubeUrl
-          : DEFAULT_STOREFRONT_SETTINGS.youtubeUrl,
-      facebookEnabled:
-        typeof data.facebookEnabled === 'boolean'
-          ? data.facebookEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.facebookEnabled,
-      facebookUrl:
-        typeof data.facebookUrl === 'string'
-          ? data.facebookUrl
-          : DEFAULT_STOREFRONT_SETTINGS.facebookUrl,
-      linkedinEnabled:
-        typeof data.linkedinEnabled === 'boolean'
-          ? data.linkedinEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.linkedinEnabled,
-      linkedinUrl:
-        typeof data.linkedinUrl === 'string'
-          ? data.linkedinUrl
-          : DEFAULT_STOREFRONT_SETTINGS.linkedinUrl,
-      threadsEnabled:
-        typeof data.threadsEnabled === 'boolean'
-          ? data.threadsEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.threadsEnabled,
-      threadsUrl:
-        typeof data.threadsUrl === 'string'
-          ? data.threadsUrl
-          : DEFAULT_STOREFRONT_SETTINGS.threadsUrl,
-      tiktokEnabled:
-        typeof data.tiktokEnabled === 'boolean'
-          ? data.tiktokEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.tiktokEnabled,
-      tiktokUrl:
-        typeof data.tiktokUrl === 'string'
-          ? data.tiktokUrl
-          : DEFAULT_STOREFRONT_SETTINGS.tiktokUrl,
-      pinterestEnabled:
-        typeof data.pinterestEnabled === 'boolean'
-          ? data.pinterestEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.pinterestEnabled,
-      pinterestUrl:
-        typeof data.pinterestUrl === 'string'
-          ? data.pinterestUrl
-          : DEFAULT_STOREFRONT_SETTINGS.pinterestUrl,
-      mastodonEnabled:
-        typeof data.mastodonEnabled === 'boolean'
-          ? data.mastodonEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.mastodonEnabled,
-      mastodonUrl:
-        typeof data.mastodonUrl === 'string'
-          ? data.mastodonUrl
-          : DEFAULT_STOREFRONT_SETTINGS.mastodonUrl,
-      heroStyle: parseHeroStyle(data.heroStyle),
-      heroScrim: parseHeroScrim(data.heroScrim),
-      heroExploreLabel:
-        typeof data.heroExploreLabel === 'string' && data.heroExploreLabel.trim()
-          ? data.heroExploreLabel
-          : DEFAULT_STOREFRONT_SETTINGS.heroExploreLabel,
-      heroExploreAction: parseHeroExploreAction(data.heroExploreAction),
-      heroShowAuthorBtn:
-        typeof data.heroShowAuthorBtn === 'boolean'
-          ? data.heroShowAuthorBtn
-          : DEFAULT_STOREFRONT_SETTINGS.heroShowAuthorBtn,
-      heroAuthorBtnLabel:
-        typeof data.heroAuthorBtnLabel === 'string' && data.heroAuthorBtnLabel.trim()
-          ? data.heroAuthorBtnLabel
-          : DEFAULT_STOREFRONT_SETTINGS.heroAuthorBtnLabel,
-      heroShowMoreBtn:
-        typeof data.heroShowMoreBtn === 'boolean'
-          ? data.heroShowMoreBtn
-          : DEFAULT_STOREFRONT_SETTINGS.heroShowMoreBtn,
-      heroMoreBtnLabel:
-        typeof data.heroMoreBtnLabel === 'string' && data.heroMoreBtnLabel.trim()
-          ? data.heroMoreBtnLabel
-          : DEFAULT_STOREFRONT_SETTINGS.heroMoreBtnLabel,
-      heroShowMeta:
-        typeof data.heroShowMeta === 'boolean'
-          ? data.heroShowMeta
-          : DEFAULT_STOREFRONT_SETTINGS.heroShowMeta,
-      heroShowDescription:
-        typeof data.heroShowDescription === 'boolean'
-          ? data.heroShowDescription
-          : DEFAULT_STOREFRONT_SETTINGS.heroShowDescription,
-      carouselBookIds: Array.isArray(data.carouselBookIds)
-        ? data.carouselBookIds
-            .map((id) => String(id ?? '').trim())
-            .filter(Boolean)
-            .slice(0, 10)
-        : DEFAULT_STOREFRONT_SETTINGS.carouselBookIds,
-      homeCategoryOrder: Array.isArray(data.homeCategoryOrder)
-        ? Array.from(
-            new Set(
-              data.homeCategoryOrder
-                .map((cat) => String(cat ?? '').trim().slice(0, 80))
-                .filter(Boolean)
-            )
-          ).slice(0, 25)
-        : DEFAULT_STOREFRONT_SETTINGS.homeCategoryOrder,
-      homeNewsletterEnabled:
-        typeof data.homeNewsletterEnabled === 'boolean'
-          ? data.homeNewsletterEnabled
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterEnabled,
-      homeNewsletterEyebrow:
-        typeof data.homeNewsletterEyebrow === 'string'
-          ? data.homeNewsletterEyebrow.slice(0, 80)
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterEyebrow,
-      homeNewsletterTitle:
-        typeof data.homeNewsletterTitle === 'string'
-          ? data.homeNewsletterTitle.slice(0, 160)
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterTitle,
-      homeNewsletterDescription:
-        typeof data.homeNewsletterDescription === 'string'
-          ? data.homeNewsletterDescription.slice(0, 400)
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterDescription,
-      homeNewsletterCtaLabel:
-        typeof data.homeNewsletterCtaLabel === 'string' && data.homeNewsletterCtaLabel.trim()
-          ? data.homeNewsletterCtaLabel.slice(0, 60)
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterCtaLabel,
-      homeNewsletterNewsId:
-        typeof data.homeNewsletterNewsId === 'string'
-          ? data.homeNewsletterNewsId.trim().slice(0, 128)
-          : DEFAULT_STOREFRONT_SETTINGS.homeNewsletterNewsId,
-      homeNewsletterPosition: parseHomeNewsletterPosition(data.homeNewsletterPosition),
-      updatedAt: toIsoString(data.updatedAt),
-    };
+    return mapStorefrontSettingsData(snap.data() as Record<string, unknown>);
   } catch {
     return DEFAULT_STOREFRONT_SETTINGS;
   }
@@ -836,7 +620,7 @@ export async function saveStorefrontSettings(
     secondaryEnabled: Boolean(input.secondaryEnabled),
     secondaryLabel: (input.secondaryLabel.trim() || 'Buy Elsewhere').slice(0, 80),
     secondaryUrlTemplate: input.secondaryUrlTemplate.trim().slice(0, 600),
-    contactEmail: input.contactEmail.trim().slice(0, 160),
+    contactEmail: sanitizeContactEmail(input.contactEmail),
     instagramEnabled: Boolean(input.instagramEnabled),
     instagramUrl: sanitizeSocialUrl(input.instagramUrl),
     twitterEnabled: Boolean(input.twitterEnabled),
@@ -876,8 +660,41 @@ export async function saveStorefrontSettings(
     ).slice(0, 60),
     homeNewsletterNewsId: (input.homeNewsletterNewsId ?? '').trim().slice(0, 128),
     homeNewsletterPosition: parseHomeNewsletterPosition(input.homeNewsletterPosition),
+    footerBrandTitle: (input.footerBrandTitle ?? '').trim().slice(0, 80),
+    footerTagline: (input.footerTagline ?? '').trim().slice(0, 200),
+    footerShowNav: Boolean(input.footerShowNav),
+    footerNavLinks: (input.footerNavLinks ?? [])
+      .slice(0, 10)
+      .map((item) => ({
+        label: String(item.label ?? '').trim().slice(0, 60),
+        target: sanitizeFooterTarget(String(item.target ?? '')),
+      }))
+      .filter((item) => item.label.length > 0 && item.target.length > 0),
+    footerShowColumns: Boolean(input.footerShowColumns),
+    footerColumns: (input.footerColumns ?? [])
+      .slice(0, 4)
+      .map((item) => ({
+        heading: String(item.heading ?? '').trim().slice(0, 80),
+        body: String(item.body ?? '').trim().slice(0, 400),
+      }))
+      .filter((item) => item.heading.length > 0 || item.body.length > 0),
+    footerShowSocial: Boolean(input.footerShowSocial),
+    footerCopyright: (input.footerCopyright ?? '').trim().slice(0, 160),
+    termsEnabled: Boolean(input.termsEnabled),
+    termsRequiredForNewUsers: Boolean(input.termsRequiredForNewUsers),
+    termsTitle: ((input.termsTitle ?? '').trim() || 'Terms & Conditions').slice(0, 160),
+    termsContent: ((input.termsContent ?? '').trim() || DEFAULT_TERMS_CONTENT).slice(0, 15000),
+    termsVersion: Math.max(1, Math.min(10000, Math.round(Number(input.termsVersion) || 1))),
+    termsUpdatedDate: (
+      (input.termsUpdatedDate ?? '').trim() || new Date().toISOString().slice(0, 10)
+    ).slice(0, 40),
     updatedAt: serverTimestamp(),
   };
+
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('Please sign in with a verified Admin account before saving storefront settings.');
+  }
 
   try {
     await setDoc(doc(db, 'settings', 'storefront'), payload);
@@ -927,6 +744,20 @@ export async function saveStorefrontSettings(
       homeNewsletterCtaLabel: payload.homeNewsletterCtaLabel,
       homeNewsletterNewsId: payload.homeNewsletterNewsId,
       homeNewsletterPosition: payload.homeNewsletterPosition,
+      footerBrandTitle: payload.footerBrandTitle,
+      footerTagline: payload.footerTagline,
+      footerShowNav: payload.footerShowNav,
+      footerNavLinks: payload.footerNavLinks,
+      footerShowColumns: payload.footerShowColumns,
+      footerColumns: payload.footerColumns,
+      footerShowSocial: payload.footerShowSocial,
+      footerCopyright: payload.footerCopyright,
+      termsEnabled: payload.termsEnabled,
+      termsRequiredForNewUsers: payload.termsRequiredForNewUsers,
+      termsTitle: payload.termsTitle,
+      termsContent: payload.termsContent,
+      termsVersion: payload.termsVersion,
+      termsUpdatedDate: payload.termsUpdatedDate,
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -970,19 +801,7 @@ export async function seedStarterCatalogToFirestore(books: BookProduct[]): Promi
   }
 }
 
-function mapNewsDoc(id: string, data: Record<string, unknown>): NewsPost {
-  return {
-    id,
-    title: String(data.title ?? ''),
-    summary: typeof data.summary === 'string' ? data.summary : undefined,
-    markdownContent: String(data.markdownContent ?? ''),
-    publishedDate: String(data.publishedDate ?? ''),
-    coverImage: typeof data.coverImage === 'string' ? data.coverImage : undefined,
-    isPublished: Boolean(data.isPublished),
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
-}
+// News doc mapping imported from ../data/mappers
 
 export interface NewsPostInput {
   title: string;
@@ -1011,8 +830,9 @@ function buildNewsPayload(input: NewsPostInput) {
   if (input.summary && input.summary.trim()) {
     payload.summary = input.summary.trim().slice(0, 400);
   }
-  if (input.coverImage && input.coverImage.trim()) {
-    payload.coverImage = input.coverImage.trim().slice(0, 2000);
+  const cleanCover = sanitizeImageUrl(input.coverImage, 2000);
+  if (cleanCover) {
+    payload.coverImage = cleanCover;
   }
 
   return payload;

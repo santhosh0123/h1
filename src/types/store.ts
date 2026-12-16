@@ -70,6 +70,41 @@ export interface BookProduct {
 
 export type HomeNewsletterPositionOption = 'top' | 'bottom';
 
+export interface FooterNavLinkItem {
+  label: string;
+  target: string;
+}
+
+export interface FooterColumnItem {
+  heading: string;
+  body: string;
+}
+
+export const DEFAULT_FOOTER_NAV_LINKS: FooterNavLinkItem[] = [
+  { label: 'Home', target: 'home' },
+  { label: 'Books', target: 'books' },
+  { label: 'Authors', target: 'authors' },
+  { label: 'News', target: 'news' },
+  { label: 'About Us', target: 'about' },
+  { label: 'Contact', target: 'contact' },
+  { label: 'Terms & Conditions', target: 'terms' },
+];
+
+export const DEFAULT_FOOTER_COLUMNS: FooterColumnItem[] = [
+  {
+    heading: 'Bookmaking & Paper',
+    body: 'Smyth-sewn linen bindings on uncoated 120gsm Munken archival cotton stock built to lay flat.',
+  },
+  {
+    heading: 'Editorial Desks',
+    body: 'London · Zurich · Tokyo — Quarterly monographs, botanical field notes, and quiet letters.',
+  },
+  {
+    heading: 'Colophon & Archive',
+    body: 'Typeset in Fraunces & Plus Jakarta Sans with verifiable ISBN-13 library records on every edition.',
+  },
+];
+
 export interface StorefrontSettings {
   directBagEnabled: boolean;
   amazonEnabled: boolean;
@@ -116,7 +151,31 @@ export interface StorefrontSettings {
   homeNewsletterCtaLabel: string;
   homeNewsletterNewsId: string;
   homeNewsletterPosition: HomeNewsletterPositionOption;
+  footerBrandTitle: string;
+  footerTagline: string;
+  footerShowNav: boolean;
+  footerNavLinks: FooterNavLinkItem[];
+  footerShowColumns: boolean;
+  footerColumns: FooterColumnItem[];
+  footerShowSocial: boolean;
+  footerCopyright: string;
+  termsEnabled: boolean;
+  termsRequiredForNewUsers: boolean;
+  termsTitle: string;
+  termsContent: string;
+  termsVersion: number;
+  termsUpdatedDate: string;
   updatedAt?: string;
+}
+
+export interface InitialStorefrontData {
+  products: BookProduct[];
+  hasCloudProducts: boolean;
+  news: NewsPost[];
+  hasCloudNews: boolean;
+  settings: StorefrontSettings;
+  settingsLoaded: boolean;
+  ssrYear: number;
 }
 
 export interface CartItem {
@@ -178,6 +237,9 @@ export interface UserAccount {
   city?: string;
   postalCode?: string;
   role: 'customer';
+  termsAccepted?: boolean;
+  termsAcceptedVersion?: number;
+  termsAcceptedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -226,6 +288,7 @@ export type AppView =
   | 'contact'
   | 'news'
   | 'about'
+  | 'terms'
   | 'product'
   | 'account'
   | 'admin';

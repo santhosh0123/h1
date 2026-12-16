@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { AppView, StorefrontSettings } from '../types/store';
 import { getActiveSocialLinks } from '../utils/socialLinks';
+import { sanitizeContactEmail } from '../utils/urlSanitizer';
 import { SocialLinksRow } from './SocialLinksRow';
 
 interface AboutPageProps {
@@ -41,7 +42,8 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   storefrontSettings,
   onNavigate,
 }) => {
-  const displayEmail = storefrontSettings.contactEmail.trim() || 'press@h1publishing.com';
+  const displayEmail =
+    sanitizeContactEmail(storefrontSettings.contactEmail) || 'press@h1publishing.com';
   const activeSocials = getActiveSocialLinks(storefrontSettings);
 
   return (

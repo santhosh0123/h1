@@ -1,18 +1,18 @@
 /**
- * Security Rules Specification Verification Harness (Dirty Dozen Test Cases)
+ * Security Rules Specification Verification Harness (Adversarial Cases)
  * Documents expected PERMISSION_DENIED outcomes for adversarial payloads against firestore.rules.
  */
 
-export interface DirtyDozenCase {
+export interface AdversarialRuleCase {
   id: number;
   name: string;
-  collection: 'products' | 'orders' | 'admins';
+  collection: 'products' | 'orders' | 'admins' | 'users' | 'settings';
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   expected: 'PERMISSION_DENIED';
   rationale: string;
 }
 
-export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
   {
     id: 1,
     name: 'Unauthenticated Product Creation',
@@ -55,11 +55,11 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   },
   {
     id: 6,
-    name: 'Empty Images Array',
+    name: 'Unsafe Image or Retailer URL Scheme',
     collection: 'products',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    rationale: 'isValidProduct() requires data.images.size() >= 1 && <= 10.',
+    rationale: 'isValidProduct() requires isSafeImageUri(images[0]) and isSafeHttpUrl(...) on retailer links.',
   },
   {
     id: 7,
@@ -72,10 +72,10 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   {
     id: 8,
     name: 'Client Timestamp Forgery',
-    collection: 'products',
+    collection: 'users',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    rationale: 'Rule mandates incoming().createdAt == request.time.',
+    rationale: 'Rule mandates incoming().createdAt == request.time and incoming().termsAcceptedAt == request.time.',
   },
   {
     id: 9,
@@ -95,18 +95,20 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   },
   {
     id: 11,
-    name: 'Order Identity Spoofing',
+    name: 'Order Identity Spoofing or Invalid Line Item',
     collection: 'orders',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    rationale: 'Order create requires incoming().userId == request.auth.uid.',
+    rationale: 'Order create requires userId == request.auth.uid and strict positive quantity/unitPrice item map.',
   },
   {
     id: 12,
-    name: 'Self-Assigned Admin Escalation',
-    collection: 'admins',
-    operation: 'create',
+    name: 'Self-Assigned Admin Escalation & Terms Downgrade',
+    collection: 'users',
+    operation: 'update',
     expected: 'PERMISSION_DENIED',
-    rationale: 'Admin creation requires isAdmin() on caller.',
+    rationale: 'User updates lock role == existing().role and enforce monotonic termsAcceptedVersion >= existing().termsAcceptedVersion.',
   },
 ];
+
+export const DIRTY_DOZEN_CASES = ADVERSARIAL_RULE_CASES;

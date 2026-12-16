@@ -16,6 +16,8 @@ import {
   extractPaletteFromImageElement,
   getBookCoverPalette,
 } from '../utils/coverTheme';
+import { sanitizeImageUrl } from '../utils/urlSanitizer';
+import { InlineMarkdown, MarkdownRenderer } from './MarkdownRenderer';
 
 interface BookCoverHeroProps {
   book: BookProduct;
@@ -23,6 +25,8 @@ interface BookCoverHeroProps {
   showcaseBooks?: BookProduct[];
   activeShowcaseIndex?: number;
   onSelectShowcaseIndex?: (idx: number) => void;
+  primaryActionMode?: 'default' | 'open-book';
+  variant?: 'full' | 'carousel';
   onExploreBook: (book: BookProduct) => void;
   onMeetAuthor: (book: BookProduct) => void;
   onMorePublications?: () => void;
@@ -41,10 +45,13 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
   showcaseBooks,
   activeShowcaseIndex = 0,
   onSelectShowcaseIndex,
+  primaryActionMode = 'default',
+  variant = 'full',
   onExploreBook,
   onMeetAuthor,
   onMorePublications,
 }) => {
+  const isCarouselCard = variant === 'carousel';
   const [parallaxOffset, setParallaxOffset] = useState(0);
   const [dynamicPalette, setDynamicPalette] = useState<CoverHeroPalette | null>(null);
   const [bgError, setBgError] = useState(false);
@@ -52,12 +59,19 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
   const [coverImgError, setCoverImgError] = useState(false);
   const [editionModalOpen, setEditionModalOpen] = useState(false);
   const [buyModalOpen, setBuyModalOpen] = useState(false);
+  const [isShowcasePaused, setIsShowcasePaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
 
-  const heroBgSrc = book.heroBackgroundImage?.trim() || book.images[0] || '';
-  const heroPageSrc = !pageImgError ? book.heroPageImage?.trim() || '' : '';
-  const heroCoverSrc = !coverImgError ? book.heroCoverImage?.trim() || '' : '';
+  const heroBgSrc = sanitizeImageUrl(book.heroBackgroundImage?.trim() || book.images[0] || '');
+  const rawHeroPageSrc = sanitizeImageUrl(book.heroPageImage?.trim() || '');
+  const rawHeroCoverSrc = sanitizeImageUrl(book.heroCoverImage?.trim() || '');
+  const heroPageSrc =
+    !isCarouselCard && !pageImgError && !rawHeroPageSrc.startsWith('plate://')
+      ? rawHeroPageSrc
+      : '';
+  const heroCoverSrc =
+    !coverImgError && !rawHeroCoverSrc.startsWith('plate://') ? rawHeroCoverSrc : '';
   const hasForegroundShowcase = Boolean(heroPageSrc || heroCoverSrc);
   const isPlateCover = !heroBgSrc || heroBgSrc.startsWith('plate://') || bgError;
   const fallbackPalette = useMemo(() => getBookCoverPalette(book), [book]);
@@ -84,9 +98,12 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [editionModalOpen, buyModalOpen]);
 
-  // Subtle background scroll parallax (compositor transform only, respects reduced motion)
+  // Subtle background scroll parallax for full-bleed hero (compositor transform only, respects reduced motion)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isCarouselCard) {
+      setParallaxOffset(0);
+      return;
+    }
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
@@ -104,7 +121,7 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
       cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', handleScroll);
     };
-  }, []);
+  }, [isCarouselCard]);
 
   const totalShowcase = showcaseBooks?.length ?? 0;
   const hasMultipleShowcase = Boolean(
@@ -120,6 +137,36 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
     if (!hasMultipleShowcase || !onSelectShowcaseIndex) return;
     onSelectShowcaseIndex((activeShowcaseIndex + 1) % totalShowcase);
   };
+
+  useEffect(() => {
+    if (
+      !hasMultipleShowcase ||
+      !onSelectShowcaseIndex ||
+      isShowcasePaused ||
+      editionModalOpen ||
+      buyModalOpen
+    ) {
+      return;
+    }
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const timer = window.setInterval(() => {
+      onSelectShowcaseIndex((activeShowcaseIndex + 1) % totalShowcase);
+    }, 7000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    hasMultipleShowcase,
+    onSelectShowcaseIndex,
+    isShowcasePaused,
+    editionModalOpen,
+    buyModalOpen,
+    activeShowcaseIndex,
+    totalShowcase,
+  ]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (!hasMultipleShowcase || e.touches.length !== 1) return;
@@ -198,6 +245,10 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
     : 'linear-gradient(to right, rgba(14,13,12,0.72) 0%, rgba(14,13,12,0.34) 48%, transparent 82%)';
 
   const handlePrimaryExplore = () => {
+    if (primaryActionMode === 'open-book') {
+      onExploreBook(book);
+      return;
+    }
     if (heroExploreAction === 'modal') {
       setEditionModalOpen(true);
     } else {
@@ -205,23 +256,45 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
     }
   };
 
+  const handleHeroKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!hasMultipleShowcase) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      goPrev();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      goNext();
+    }
+  };
+
   return (
     <section
       aria-label={`${book.title} — Featured Book Hero`}
+      onMouseEnter={() => setIsShowcasePaused(true)}
+      onMouseLeave={() => setIsShowcasePaused(false)}
+      onKeyDown={handleHeroKeyDown}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`relative w-full min-h-[100svh] flex flex-col ${
+      className={`relative w-full ${
+        isCarouselCard
+          ? 'min-h-[420px] sm:min-h-0 sm:aspect-[16/8] lg:aspect-[16/7] rounded-xl'
+          : 'min-h-[100svh]'
+      } flex flex-col ${
         heroStyle === 'modal' ? 'justify-center' : 'justify-end'
       } overflow-hidden bg-[#121211] text-[#FAF8F4] select-none touch-pan-y`}
     >
-      {/* Full-Bleed Edge-to-Edge Book Cover Artwork Background with Subtle Parallax */}
+      {/* Full-Bleed Edge-to-Edge Hero Background with Subtle Parallax */}
       <div
         aria-hidden="true"
         className="absolute inset-0 pointer-events-none overflow-hidden"
-        style={{
-          transform: `translate3d(0, ${parallaxOffset.toFixed(1)}px, 0) scale(1.06)`,
-          willChange: 'transform',
-        }}
+        style={
+          isCarouselCard
+            ? undefined
+            : {
+                transform: `translate3d(0, ${parallaxOffset.toFixed(1)}px, 0) scale(1.06)`,
+                willChange: 'transform',
+              }
+        }
       >
         {!isPlateCover ? (
           <img
@@ -277,11 +350,13 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
         />
       )}
 
-      {/* Top Scrim for Transparent Navbar Legibility */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/60 via-black/25 to-transparent pointer-events-none"
-      />
+      {/* Top Scrim for Transparent Navbar Legibility (Full-Screen Mode) */}
+      {!isCarouselCard && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/60 via-black/25 to-transparent pointer-events-none"
+        />
+      )}
 
       {/* Bottom & Left Contrast Scrims for Editorial Typography */}
       <div
@@ -297,44 +372,56 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
 
       {/* Hero Composition (3-Element Layered Stage OR Editorial Bottom Overlay) */}
       <div
-        className={`relative z-10 w-full max-w-[1400px] mx-auto px-4 sm:px-8 pt-24 sm:pt-28 ${
-          hasForegroundShowcase
-            ? 'pb-6 sm:pb-10 lg:pb-12'
-            : heroStyle === 'modal'
-            ? 'pb-12 sm:pb-16'
-            : 'pb-10 sm:pb-14 lg:pb-16'
+        className={`relative z-10 w-full ${
+          isCarouselCard
+            ? 'h-full flex flex-col justify-end px-5 py-6 sm:px-9 sm:py-8 lg:px-12 lg:py-10'
+            : `max-w-[1400px] mx-auto px-4 sm:px-8 pt-24 sm:pt-28 ${
+                hasForegroundShowcase
+                  ? 'pb-6 sm:pb-10 lg:pb-12'
+                  : heroStyle === 'modal'
+                  ? 'pb-12 sm:pb-16'
+                  : 'pb-10 sm:pb-14 lg:pb-16'
+              }`
         }`}
       >
         <div
           className={
             hasForegroundShowcase
-              ? 'grid grid-cols-1 lg:grid-cols-12 items-end gap-8 lg:gap-5'
+              ? `grid grid-cols-1 lg:grid-cols-12 items-end ${
+                  isCarouselCard ? 'gap-5 lg:gap-6' : 'gap-8 lg:gap-5'
+                }`
               : `flex flex-col lg:flex-row ${
                   heroStyle === 'modal' ? 'lg:items-center' : 'lg:items-end'
-                } justify-between gap-8 lg:gap-12`
+                } justify-between ${isCarouselCard ? 'gap-5 lg:gap-8' : 'gap-8 lg:gap-12'}`
           }
         >
           {/* Left Typographic Composition */}
           <div
             key={book.id}
             className={`${
-              hasForegroundShowcase ? 'lg:col-span-5 lg:pb-4' : 'max-w-3xl'
-            } space-y-5 sm:space-y-6 select-text ${
+              hasForegroundShowcase
+                ? isCarouselCard
+                  ? 'lg:col-span-6'
+                  : 'lg:col-span-5 lg:pb-4'
+                : 'max-w-3xl'
+            } ${isCarouselCard ? 'space-y-3 sm:space-y-3.5' : 'space-y-5 sm:space-y-6'} select-text ${
               heroStyle === 'modal'
-                ? 'p-6 sm:p-8 lg:p-9 rounded-2xl border border-white/20 bg-black/45 backdrop-blur-xl shadow-2xl'
+                ? isCarouselCard
+                  ? 'p-4 sm:p-6 rounded-xl border border-white/20 bg-black/45 backdrop-blur-xl shadow-2xl'
+                  : 'p-6 sm:p-8 lg:p-9 rounded-2xl border border-white/20 bg-black/45 backdrop-blur-xl shadow-2xl'
                 : ''
             }`}
           >
             {/* Optional Per-Book Eyebrow + Metadata Line */}
             {(customEyebrow || heroShowMeta) && (
-              <div className="hero-fade-in space-y-1.5">
+              <div className="hero-fade-in space-y-1">
                 {customEyebrow && (
-                  <p className="text-[11px] sm:text-xs uppercase tracking-[0.2em] text-white/85 font-semibold">
+                  <p className="text-[11px] sm:text-xs uppercase tracking-[0.2em] text-white/85 font-semibold truncate">
                     {customEyebrow}
                   </p>
                 )}
                 {heroShowMeta && (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm tracking-[0.14em] uppercase text-[#E5DFD3]/90 font-medium">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs tracking-[0.14em] uppercase text-[#E5DFD3]/90 font-medium">
                     <span>{book.category}</span>
                     <span aria-hidden="true" className="opacity-50">
                       ·
@@ -350,15 +437,29 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
             )}
 
             {/* Book Title, Author & Tagline */}
-            <div className="hero-fade-in-delay-1 space-y-2.5 sm:space-y-3">
-              <h1 className="font-serif text-4xl sm:text-5xl md:text-6xl lg:text-[4.25rem] font-semibold text-[#FAF8F4] leading-[1.04] tracking-tight drop-shadow-[0_2px_18px_rgba(0,0,0,0.45)]">
+            <div className={`hero-fade-in-delay-1 ${isCarouselCard ? 'space-y-1.5 sm:space-y-2' : 'space-y-2.5 sm:space-y-3'}`}>
+              <h1
+                className={`font-serif font-semibold text-[#FAF8F4] tracking-tight drop-shadow-[0_2px_18px_rgba(0,0,0,0.45)] ${
+                  isCarouselCard
+                    ? 'text-2xl sm:text-4xl lg:text-[2.75rem] leading-[1.08] line-clamp-2'
+                    : 'text-4xl sm:text-5xl md:text-6xl lg:text-[4.25rem] leading-[1.04]'
+                }`}
+              >
                 {book.title}
               </h1>
-              <p className="font-serif italic text-lg sm:text-2xl text-[#EAE4D8]/95">
+              <p
+                className={`font-serif italic text-[#EAE4D8]/95 ${
+                  isCarouselCard ? 'text-base sm:text-lg' : 'text-lg sm:text-2xl'
+                }`}
+              >
                 by {authorName}
               </p>
               {heroTagline && (
-                <p className="text-base sm:text-xl font-medium text-[#FAF8F4]/95 tracking-tight leading-snug pt-0.5 max-w-2xl">
+                <p
+                  className={`font-medium text-[#FAF8F4]/95 tracking-tight leading-snug max-w-2xl ${
+                    isCarouselCard ? 'text-sm sm:text-base line-clamp-1' : 'text-base sm:text-xl pt-0.5'
+                  }`}
+                >
                   {heroTagline}
                 </p>
               )}
@@ -366,13 +467,23 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
 
             {/* Short Compelling Description */}
             {heroShowDescription && displayHeroText && (
-              <p className="hero-fade-in-delay-2 text-sm sm:text-base lg:text-lg text-[#EAE5DB]/92 leading-relaxed max-w-2xl line-clamp-3 sm:line-clamp-4">
-                {displayHeroText}
+              <p
+                className={`hero-fade-in-delay-2 text-[#EAE5DB]/92 leading-relaxed max-w-2xl ${
+                  isCarouselCard
+                    ? 'text-xs sm:text-sm line-clamp-2'
+                    : 'text-sm sm:text-base lg:text-lg line-clamp-3 sm:line-clamp-4'
+                }`}
+              >
+                <InlineMarkdown text={displayHeroText} tone="dark" />
               </p>
             )}
 
             {/* Cover-Harmonized Translucent Glass Action Buttons */}
-            <div className="hero-fade-in-delay-3 pt-2 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
+            <div
+              className={`hero-fade-in-delay-3 ${
+                isCarouselCard ? 'pt-1 flex flex-wrap items-center gap-2.5' : 'pt-2 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3'
+              }`}
+            >
               <button
                 type="button"
                 onClick={handlePrimaryExplore}
@@ -381,7 +492,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                   color: palette.accentText,
                   borderColor: palette.accentBorder,
                 }}
-                className="group min-h-[48px] px-6 py-3 rounded-lg border backdrop-blur-md text-sm font-semibold inline-flex items-center justify-center sm:justify-start gap-2.5 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className={`group ${
+                  isCarouselCard ? 'min-h-[42px] px-4 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-6 py-3 text-sm'
+                } rounded-lg border backdrop-blur-md font-semibold inline-flex items-center justify-center sm:justify-start gap-2 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
               >
                 <span>{heroExploreLabel}</span>
                 <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
@@ -395,7 +508,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                     backgroundColor: palette.glassBg,
                     borderColor: palette.glassBorder,
                   }}
-                  className="min-h-[48px] px-5 py-3 rounded-lg border backdrop-blur-md text-sm font-medium text-[#FAF8F4] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/20 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  className={`${
+                    isCarouselCard ? 'min-h-[42px] px-3.5 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-5 py-3 text-sm'
+                  } rounded-lg border backdrop-blur-md font-medium text-[#FAF8F4] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/20 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
                 >
                   <UserIcon className="w-4 h-4 opacity-85" strokeWidth={1.75} />
                   <span>{heroAuthorBtnLabel}</span>
@@ -408,7 +523,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                     href={buyLinks[0].url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[48px] px-5 py-3 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md text-sm font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    className={`${
+                      isCarouselCard ? 'min-h-[42px] px-3.5 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-5 py-3 text-sm'
+                    } rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
                   >
                     <ShoppingBag className="w-4 h-4 opacity-85" strokeWidth={1.75} />
                     <span>{heroBuyBtnLabel}</span>
@@ -418,7 +535,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                   <button
                     type="button"
                     onClick={() => setBuyModalOpen(true)}
-                    className="min-h-[48px] px-5 py-3 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md text-sm font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    className={`${
+                      isCarouselCard ? 'min-h-[42px] px-3.5 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-5 py-3 text-sm'
+                    } rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 backdrop-blur-md font-medium text-[#F2EDE3] inline-flex items-center justify-center sm:justify-start gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
                   >
                     <ShoppingBag className="w-4 h-4 opacity-85" strokeWidth={1.75} />
                     <span>{heroBuyBtnLabel}</span>
@@ -430,7 +549,7 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
 
           {/* Right Foreground Visual Stage: Open Book Page + Standing Book Cover (Transparent PNGs) */}
           {hasForegroundShowcase && (
-            <div className="lg:col-span-7 flex flex-col items-stretch justify-end gap-4">
+            <div className={`${isCarouselCard ? 'lg:col-span-6' : 'lg:col-span-7'} flex flex-col items-stretch justify-end gap-3 sm:gap-4`}>
               <div className="flex items-end justify-center lg:justify-end gap-3 sm:gap-5">
                 {heroPageSrc && (
                   <img
@@ -439,7 +558,11 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                     referrerPolicy="no-referrer"
                     onError={() => setPageImgError(true)}
                     className={`${
-                      heroCoverSrc
+                      isCarouselCard
+                        ? heroCoverSrc
+                          ? 'w-[52%] max-w-[340px] max-h-[175px] sm:max-h-[240px] lg:max-h-[300px]'
+                          : 'w-[80%] max-w-[380px] max-h-[200px] sm:max-h-[260px] lg:max-h-[320px]'
+                        : heroCoverSrc
                         ? 'w-[55%] max-w-[520px] max-h-[34vh] sm:max-h-[44vh] lg:max-h-[54vh]'
                         : 'w-[90%] max-w-[560px] max-h-[44vh] sm:max-h-[54vh]'
                     } h-auto object-contain object-bottom pointer-events-none select-none`}
@@ -452,7 +575,9 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                     referrerPolicy="no-referrer"
                     onError={() => setCoverImgError(true)}
                     className={`${
-                      heroPageSrc
+                      isCarouselCard
+                        ? 'w-[78%] sm:w-auto max-w-[340px] max-h-[250px] sm:max-h-[330px] lg:max-h-[400px]'
+                        : heroPageSrc
                         ? 'w-[41%] max-w-[360px] max-h-[40vh] sm:max-h-[52vh] lg:max-h-[64vh]'
                         : 'w-[74%] max-w-[380px] max-h-[54vh] lg:max-h-[64vh]'
                     } h-auto object-contain object-bottom pointer-events-none select-none`}
@@ -590,9 +715,11 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
               </button>
             </div>
 
-            <p className="text-sm sm:text-base text-[#3E3B36] leading-relaxed whitespace-pre-line">
-              {book.description}
-            </p>
+            <MarkdownRenderer
+              content={book.description}
+              preserveLineBreaks
+              className="text-sm sm:text-base text-[#3E3B36]"
+            />
 
             <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t border-[#E5E1D8] text-xs">
               <div>

@@ -1,39 +1,86 @@
 import React from 'react';
+import { sanitizeHrefTarget, sanitizeImageUrl } from '../utils/urlSanitizer';
+
+export type MarkdownTone = 'light' | 'dark';
+export type MarkdownVariant = 'default' | 'editorial';
 
 interface MarkdownRendererProps {
   content: string;
   onNavigatePath?: (path: string) => void;
   className?: string;
+  tone?: MarkdownTone;
+  variant?: MarkdownVariant;
+  preserveLineBreaks?: boolean;
 }
 
-function sanitizeHref(raw: string): { href: string; isInternal: boolean } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith('javascript:') ||
-    lower.startsWith('data:') ||
-    lower.startsWith('vbscript:')
-  ) {
-    return null;
-  }
-  if (trimmed.startsWith('/')) {
-    return { href: trimmed, isInternal: true };
-  }
-  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) {
-    return { href: trimmed, isInternal: false };
-  }
-  return { href: `https://${trimmed}`, isInternal: false };
+interface InlineMarkdownProps {
+  text: string;
+  onNavigatePath?: (path: string) => void;
+  tone?: MarkdownTone;
+  allowLinks?: boolean;
+}
+
+interface RenderInlineOptions {
+  onNavigatePath?: (path: string) => void;
+  tone?: MarkdownTone;
+  allowLinks?: boolean;
+}
+
+export function stripBlockPrefixes(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(-{3,}|\*{3,}|```.*)$/.test(line))
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^>\s?/, '')
+        .replace(/^[-*]\s+/, '')
+        .replace(/^\d+\.\s+/, '')
+    )
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function stripMarkdownSyntax(text: string): string {
+  if (!text) return '';
+  const flattened = stripBlockPrefixes(text);
+  return flattened
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*((?:[^*]|\*(?!\*))+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function renderInline(
   text: string,
-  onNavigatePath?: (path: string) => void
+  options: RenderInlineOptions = {}
 ): React.ReactNode[] {
+  const { onNavigatePath, tone = 'light', allowLinks = true } = options;
   const tokens: React.ReactNode[] = [];
   // Matches: ![alt](url) | [label](url) | **bold** | *italic* | `code`
   const pattern =
-    /(!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
+    /(!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*((?:[^*]|\*(?!\*))+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
+
+  const strongClass =
+    tone === 'dark'
+      ? 'font-semibold text-[#FAF8F4]'
+      : 'font-semibold text-[#161615]';
+  const codeClass =
+    tone === 'dark'
+      ? 'font-mono text-[0.9em] bg-white/15 text-[#FAF8F4] px-1.5 py-0.5 rounded'
+      : 'font-mono text-[0.9em] bg-[#EFECE5] text-[#161615] px-1.5 py-0.5 rounded';
+  const linkClass =
+    tone === 'dark'
+      ? 'text-[#F6E9C0] font-medium underline underline-offset-4 hover:text-white transition-colors'
+      : 'text-[#B83B28] font-medium underline underline-offset-4 hover:text-[#8E2B1C] transition-colors';
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -45,20 +92,25 @@ function renderInline(
     }
 
     if (match[2] !== undefined && match[3] !== undefined) {
-      const safeImg = sanitizeHref(match[3]);
-      if (safeImg) {
+      const safeImgSrc = sanitizeImageUrl(match[3]);
+      if (safeImgSrc && !safeImgSrc.startsWith('plate://')) {
         tokens.push(
           <img
             key={`img-${keyIdx++}`}
-            src={safeImg.href}
-            alt={match[2] || 'Release illustration'}
+            src={safeImgSrc}
+            alt={match[2] || 'Editorial illustration'}
             referrerPolicy="no-referrer"
             className="my-3 rounded-lg border border-[#E5E1D8] max-h-96 w-auto object-cover"
           />
         );
       }
     } else if (match[4] !== undefined && match[5] !== undefined) {
-      const safeLink = sanitizeHref(match[5]);
+      const safeLink = allowLinks
+        ? sanitizeHrefTarget(match[5], {
+            allowInternalPaths: true,
+            allowMailto: true,
+          })
+        : null;
       if (safeLink) {
         if (safeLink.isInternal && onNavigatePath) {
           tokens.push(
@@ -69,7 +121,7 @@ function renderInline(
                 e.preventDefault();
                 onNavigatePath(safeLink.href);
               }}
-              className="text-[#B83B28] font-medium underline underline-offset-4 hover:text-[#8E2B1C] transition-colors"
+              className={linkClass}
             >
               {match[4]}
             </a>
@@ -81,7 +133,7 @@ function renderInline(
               href={safeLink.href}
               target={safeLink.isInternal ? undefined : '_blank'}
               rel={safeLink.isInternal ? undefined : 'noopener noreferrer'}
-              className="text-[#B83B28] font-medium underline underline-offset-4 hover:text-[#8E2B1C] transition-colors"
+              className={linkClass}
             >
               {match[4]}
             </a>
@@ -92,7 +144,7 @@ function renderInline(
       }
     } else if (match[6] !== undefined) {
       tokens.push(
-        <strong key={`b-${keyIdx++}`} className="font-semibold text-[#161615]">
+        <strong key={`b-${keyIdx++}`} className={strongClass}>
           {match[6]}
         </strong>
       );
@@ -104,10 +156,7 @@ function renderInline(
       );
     } else if (match[8] !== undefined) {
       tokens.push(
-        <code
-          key={`c-${keyIdx++}`}
-          className="font-mono text-[0.9em] bg-[#EFECE5] text-[#161615] px-1.5 py-0.5 rounded"
-        >
+        <code key={`c-${keyIdx++}`} className={codeClass}>
           {match[8]}
         </code>
       );
@@ -123,14 +172,38 @@ function renderInline(
   return tokens;
 }
 
+export const InlineMarkdown: React.FC<InlineMarkdownProps> = ({
+  text,
+  onNavigatePath,
+  tone = 'light',
+  allowLinks = true,
+}) => {
+  return <>{renderInline(text, { onNavigatePath, tone, allowLinks })}</>;
+};
+
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
   onNavigatePath,
   className = '',
+  tone = 'light',
+  variant = 'default',
+  preserveLineBreaks = false,
 }) => {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
+  let seenFirstParagraph = false;
+  const headingColorClass = tone === 'dark' ? 'text-[#FAF8F4]' : 'text-[#161615]';
+  const bodyTextClass =
+    variant === 'editorial'
+      ? tone === 'dark'
+        ? 'text-base sm:text-lg leading-relaxed text-[#EAE5DB]'
+        : 'text-base sm:text-lg leading-relaxed text-[#3E3B36]'
+      : tone === 'dark'
+      ? 'text-[15px] sm:text-base leading-relaxed text-[#EAE5DB]'
+      : 'text-[15px] sm:text-base leading-relaxed text-[#35332E]';
+  const listTextClass =
+    tone === 'dark' ? 'text-[15px] text-[#EAE5DB]' : 'text-[15px] text-[#35332E]';
 
   while (i < lines.length) {
     const rawLine = lines[i];
@@ -173,12 +246,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     if (headingMatch) {
       const level = headingMatch[1].length;
       const text = headingMatch[2];
-      const inline = renderInline(text, onNavigatePath);
+      const inline = renderInline(text, { onNavigatePath, tone });
       if (level === 1) {
         blocks.push(
           <h2
             key={`h-${blocks.length}`}
-            className="font-serif text-2xl sm:text-3xl font-semibold text-[#161615] leading-tight pt-2"
+            className={`font-serif text-2xl sm:text-3xl font-semibold ${headingColorClass} leading-tight pt-2`}
           >
             {inline}
           </h2>
@@ -187,7 +260,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         blocks.push(
           <h3
             key={`h-${blocks.length}`}
-            className="font-serif text-xl sm:text-2xl font-semibold text-[#161615] leading-snug pt-2"
+            className={`font-serif text-xl sm:text-2xl font-semibold ${headingColorClass} leading-snug pt-2`}
           >
             {inline}
           </h3>
@@ -196,7 +269,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         blocks.push(
           <h4
             key={`h-${blocks.length}`}
-            className="font-serif text-lg font-semibold text-[#161615] leading-snug pt-1"
+            className={`font-serif text-lg font-semibold ${headingColorClass} leading-snug pt-1`}
           >
             {inline}
           </h4>
@@ -216,9 +289,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       blocks.push(
         <blockquote
           key={`bq-${blocks.length}`}
-          className="border-l-2 border-[#B83B28] pl-4 py-1 italic font-serif text-base sm:text-lg text-[#45423D]"
+          className={`border-l-2 border-[#B83B28] pl-4 py-1 italic font-serif text-base sm:text-lg ${
+            tone === 'dark' ? 'text-[#EAE5DB]' : 'text-[#45423D]'
+          }`}
         >
-          {renderInline(quoteLines.join(' '), onNavigatePath)}
+          {renderInline(quoteLines.join(' '), { onNavigatePath, tone })}
         </blockquote>
       );
       continue;
@@ -234,11 +309,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       blocks.push(
         <ul
           key={`ul-${blocks.length}`}
-          className="list-disc pl-5 space-y-1.5 text-[15px] text-[#35332E]"
+          className={`list-disc pl-5 space-y-1.5 ${listTextClass}`}
         >
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
-              {renderInline(item, onNavigatePath)}
+              {renderInline(item, { onNavigatePath, tone })}
             </li>
           ))}
         </ul>
@@ -256,11 +331,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       blocks.push(
         <ol
           key={`ol-${blocks.length}`}
-          className="list-decimal pl-5 space-y-1.5 text-[15px] text-[#35332E]"
+          className={`list-decimal pl-5 space-y-1.5 ${listTextClass}`}
         >
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
-              {renderInline(item, onNavigatePath)}
+              {renderInline(item, { onNavigatePath, tone })}
             </li>
           ))}
         </ol>
@@ -271,13 +346,13 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     // Standalone image line
     const imgOnlyMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(trimmed);
     if (imgOnlyMatch) {
-      const safeImg = sanitizeHref(imgOnlyMatch[2]);
-      if (safeImg) {
+      const safeImgSrc = sanitizeImageUrl(imgOnlyMatch[2]);
+      if (safeImgSrc && !safeImgSrc.startsWith('plate://')) {
         blocks.push(
           <figure key={`fig-${blocks.length}`} className="my-4">
             <img
-              src={safeImg.href}
-              alt={imgOnlyMatch[1] || 'Release image'}
+              src={safeImgSrc}
+              alt={imgOnlyMatch[1] || 'Editorial image'}
               referrerPolicy="no-referrer"
               className="w-full max-h-[420px] object-cover rounded-xl border border-[#E5E1D8]"
             />
@@ -303,12 +378,26 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       paraLines.push(lines[i].trim());
       i++;
     }
+
+    const applyDropCap = variant === 'editorial' && !seenFirstParagraph;
+    seenFirstParagraph = true;
+    const dropCapClass = applyDropCap
+      ? 'first-letter:text-5xl first-letter:font-serif first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:leading-none first-letter:text-[#161615]'
+      : '';
+
     blocks.push(
       <p
         key={`p-${blocks.length}`}
-        className="text-[15px] sm:text-base leading-relaxed text-[#35332E]"
+        className={`${bodyTextClass} ${dropCapClass}`}
       >
-        {renderInline(paraLines.join(' '), onNavigatePath)}
+        {preserveLineBreaks
+          ? paraLines.map((line, lineIdx) => (
+              <React.Fragment key={lineIdx}>
+                {lineIdx > 0 && <br />}
+                {renderInline(line, { onNavigatePath, tone })}
+              </React.Fragment>
+            ))
+          : renderInline(paraLines.join(' '), { onNavigatePath, tone })}
       </p>
     );
   }

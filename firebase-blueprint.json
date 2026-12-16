@@ -98,7 +98,7 @@
         "heroSubtitle": {
           "type": "string",
           "description": "Optional shorter hero description shown over the cover background",
-          "maxLength": 600
+          "maxLength": 150
         },
         "heroScrim": {
           "type": "string",
@@ -366,6 +366,68 @@
           "enum": ["top", "bottom"],
           "description": "Placement of the homepage newsletter segment relative to book categories"
         },
+        "footerBrandTitle": {
+          "type": "string",
+          "description": "Brand title shown in the site footer",
+          "maxLength": 80
+        },
+        "footerTagline": {
+          "type": "string",
+          "description": "Short tagline shown beside the brand title in the site footer",
+          "maxLength": 200
+        },
+        "footerShowNav": {
+          "type": "boolean",
+          "description": "Whether to display navigation links in the site footer"
+        },
+        "footerNavLinks": {
+          "type": "array",
+          "description": "Customizable navigation links shown in the site footer (max 10)"
+        },
+        "footerShowColumns": {
+          "type": "boolean",
+          "description": "Whether to display the editorial columns block in the site footer"
+        },
+        "footerColumns": {
+          "type": "array",
+          "description": "Customizable editorial heading and text columns in the site footer (max 4)"
+        },
+        "footerShowSocial": {
+          "type": "boolean",
+          "description": "Whether to display social channels and editorial email in the site footer"
+        },
+        "footerCopyright": {
+          "type": "string",
+          "description": "Copyright text shown at the bottom of the footer (supports {year})",
+          "maxLength": 160
+        },
+        "termsEnabled": {
+          "type": "boolean",
+          "description": "Whether the public /terms page is active"
+        },
+        "termsRequiredForNewUsers": {
+          "type": "boolean",
+          "description": "Whether new non-admin Google accounts must accept Terms & Conditions after sign-in"
+        },
+        "termsTitle": {
+          "type": "string",
+          "description": "Heading displayed on the public Terms & Conditions page and consent modal",
+          "maxLength": 160
+        },
+        "termsContent": {
+          "type": "string",
+          "description": "Markdown-formatted Terms & Conditions body managed by Admins",
+          "maxLength": 15000
+        },
+        "termsVersion": {
+          "type": "integer",
+          "description": "Version number for Terms & Conditions re-acceptance tracking"
+        },
+        "termsUpdatedDate": {
+          "type": "string",
+          "description": "Display effective/updated date for Terms & Conditions (YYYY-MM-DD)",
+          "maxLength": 40
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -489,6 +551,19 @@
           "enum": ["customer"],
           "description": "Base account role; admin elevation is managed separately in /admins"
         },
+        "termsAccepted": {
+          "type": "boolean",
+          "description": "Whether the non-admin user accepted the Terms & Conditions"
+        },
+        "termsAcceptedVersion": {
+          "type": "integer",
+          "description": "Version of Terms & Conditions accepted by the user"
+        },
+        "termsAcceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recording when Terms & Conditions were accepted"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -609,6 +684,46 @@
         }
       },
       "required": ["email", "role", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Uploaded editorial image asset stored in Firestore and served publicly via /media/{mediaId}",
+      "type": "object",
+      "properties": {
+        "contentType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"],
+          "description": "Validated raster MIME type of the image"
+        },
+        "dataBase64": {
+          "type": "string",
+          "description": "Base64-encoded image payload bounded strictly below Firestore's 1 MiB document ceiling",
+          "minLength": 4,
+          "maxLength": 920000
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Sanitized original filename",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "byteSize": {
+          "type": "integer",
+          "description": "Decoded byte size of the stored image"
+        },
+        "uploadedBy": {
+          "type": "string",
+          "description": "Authenticated admin Firebase Auth UID that uploaded the asset",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["contentType", "dataBase64", "fileName", "byteSize", "uploadedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -635,6 +750,10 @@
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Separate administrator RBAC membership records assigned by existing admins."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Publicly fetchable immutable editorial image assets uploaded by verified administrators."
     }
   }
 }

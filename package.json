@@ -4,10 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
-    "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "dev": "tsx server.ts",
+    "build": "vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr",
+    "start": "NODE_ENV=production node server.ts",
+    "preview": "NODE_ENV=production node server.ts",
+    "clean": "rm -rf dist dist-ssr server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -18,7 +19,7 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
-    "firebase": "^13.4.0",
+    "firebase": "^13.5.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",

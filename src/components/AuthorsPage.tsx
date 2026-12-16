@@ -15,7 +15,9 @@ import {
   StorefrontSettings,
 } from '../types/store';
 import { BookImage } from './BookImage';
+import { InlineMarkdown, stripBlockPrefixes } from './MarkdownRenderer';
 import { SocialLinksRow } from './SocialLinksRow';
+import { sanitizeContactEmail } from '../utils/urlSanitizer';
 
 interface AuthorsPageProps {
   books: BookProduct[];
@@ -76,7 +78,8 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
     return authors.find((a) => a.slug === target) ?? null;
   }, [authors, selectedAuthorSlug]);
 
-  const contactEmail = storefrontSettings?.contactEmail.trim() || 'press@h1publishing.com';
+  const contactEmail =
+    sanitizeContactEmail(storefrontSettings?.contactEmail) || 'press@h1publishing.com';
 
   if (activeAuthor) {
     return (
@@ -186,7 +189,10 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
                       {book.title}
                     </h3>
                     <p className="text-xs sm:text-sm text-[#5A5751] line-clamp-2 leading-relaxed">
-                      {book.description}
+                      <InlineMarkdown
+                        text={stripBlockPrefixes(book.description)}
+                        allowLinks={false}
+                      />
                     </p>
                   </div>
                   <div className="pt-3 mt-3 border-t border-[#ECE8DF] flex items-center justify-between text-xs font-medium text-[#161615]">

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import { BookProduct } from '../types/store';
 import { BookImage } from './BookImage';
+import { InlineMarkdown, stripBlockPrefixes } from './MarkdownRenderer';
 
 interface BooksIndexPageProps {
   books: BookProduct[];
@@ -160,7 +161,7 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 sm:gap-x-8 sm:gap-y-12">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8 sm:gap-x-7 sm:gap-y-11">
           {displayedBooks.map((book) => (
             <article key={book.id} className="group flex flex-col justify-between">
               <button
@@ -169,7 +170,7 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
                 className="w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
               >
                 <div className="w-full">
-                  <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3.5 transition-transform duration-200 group-hover:-translate-y-0.5">
+                  <div className="aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3.5 transition-transform duration-200 group-hover:-translate-y-0.5">
                     <BookImage
                       src={book.images[0] || ''}
                       alt={book.title}
@@ -186,7 +187,10 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
                   </h2>
 
                   <p className="text-xs sm:text-sm text-[#5A5751] line-clamp-2 leading-relaxed mb-3">
-                    {book.description}
+                    <InlineMarkdown
+                      text={stripBlockPrefixes(book.description)}
+                      allowLinks={false}
+                    />
                   </p>
                 </div>
 

@@ -1,14 +1,8 @@
 import { BookProduct, BuyLinkItem, StorefrontSettings } from '../types/store';
+import { sanitizeExternalHttpUrl } from './urlSanitizer';
 
 export function sanitizeRetailerUrl(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 600);
-  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) {
-    return `https://${trimmed}`.slice(0, 600);
-  }
-  return '';
+  return sanitizeExternalHttpUrl(raw, 600);
 }
 
 export function resolveBookBuyLinks(

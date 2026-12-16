@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { BookOpen } from 'lucide-react';
+import { sanitizeImageUrl } from '../utils/urlSanitizer';
 
 interface BookImageProps {
   src: string;
@@ -8,13 +9,21 @@ interface BookImageProps {
   priority?: boolean;
 }
 
+function safeDecode(segment: string, fallback: string): string {
+  try {
+    return decodeURIComponent(segment || fallback);
+  } catch {
+    return fallback;
+  }
+}
+
 function parsePlateUri(uri: string) {
   // Format: plate://<kind>/<title>/<subtitle>/<hexOrPages>
   const parts = uri.replace('plate://', '').split('/');
   const kind = parts[0] || 'cover';
-  const title = decodeURIComponent(parts[1] || 'h1 Monograph');
-  const subtitle = decodeURIComponent(parts[2] || 'h1 Publishing');
-  const extra = decodeURIComponent(parts[3] || '240');
+  const title = safeDecode(parts[1], 'h1 Monograph');
+  const subtitle = safeDecode(parts[2], 'h1 Publishing');
+  const extra = safeDecode(parts[3], '240');
   const rawHex = (parts[3] || '1F2421').replace(/[^0-9a-fA-F]/g, '');
   const hex = `#${rawHex.length === 6 ? rawHex : '1F2421'}`;
   return { kind, title, subtitle, hex, extra };
@@ -27,9 +36,10 @@ export const BookImage: React.FC<BookImageProps> = ({
   priority = false,
 }) => {
   const [hasError, setHasError] = useState(false);
+  const safeSrc = sanitizeImageUrl(src);
 
-  if (src.startsWith('plate://')) {
-    const { kind, title, subtitle, hex, extra } = parsePlateUri(src);
+  if (safeSrc.startsWith('plate://')) {
+    const { kind, title, subtitle, hex, extra } = parsePlateUri(safeSrc);
 
     if (kind === 'spread') {
       return (
@@ -142,7 +152,7 @@ export const BookImage: React.FC<BookImageProps> = ({
     );
   }
 
-  if (hasError || !src) {
+  if (hasError || !safeSrc) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-[#F3F1EC] text-[#5A5751] p-6 text-center ${className}`}
@@ -157,7 +167,7 @@ export const BookImage: React.FC<BookImageProps> = ({
 
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}

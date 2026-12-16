@@ -45,12 +45,9 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
       aria-labelledby={`cat-${category.replace(/\s+/g, '-').toLowerCase()}`}
       className="py-7 sm:py-9 border-t border-[#E5E1D8]"
     >
-      {/* Top Row: Category Title + Edition Count + Carousel Controls */}
+      {/* Top Row: Category Title + Carousel Controls */}
       <div className="flex items-end justify-between gap-4 mb-5 sm:mb-6">
-        <div className="space-y-1 min-w-0">
-          <p className="text-xs font-medium text-[#736E65] tabular-nums">
-            {books.length} {books.length === 1 ? 'Publication' : 'Publications'}
-          </p>
+        <div className="min-w-0">
           <h2
             id={`cat-${category.replace(/\s+/g, '-').toLowerCase()}`}
             className="font-serif text-xl sm:text-3xl font-semibold text-[#161615] tracking-tight truncate"
@@ -59,24 +56,26 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => scrollTrack('prev')}
-            aria-label={`Scroll ${category} left`}
-            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-[#D8D3C8] bg-white text-[#161615] hover:bg-[#F3F1EC] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615]"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollTrack('next')}
-            aria-label={`Scroll ${category} right`}
-            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-[#D8D3C8] bg-white text-[#161615] hover:bg-[#F3F1EC] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615]"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
+        {books.length > 4 && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollTrack('prev')}
+              aria-label={`Scroll ${category} left`}
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-[#D8D3C8] bg-white text-[#161615] hover:bg-[#F3F1EC] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615]"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTrack('next')}
+              aria-label={`Scroll ${category} right`}
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-[#D8D3C8] bg-white text-[#161615] hover:bg-[#F3F1EC] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615]"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Horizontal Editorial Showcase Track (No prices or store badges) */}
@@ -87,7 +86,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
         {books.map((book) => (
           <article
             key={book.id}
-            className="snap-start shrink-0 w-[75vw] max-w-[300px] sm:max-w-none sm:w-[46%] lg:w-[31.5%] flex flex-col justify-between group"
+            className="snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-[31%] lg:w-[23.5%] flex flex-col justify-between group"
           >
             <button
               type="button"
@@ -95,7 +94,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
               className="w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
             >
               <div className="w-full">
-                <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3.5 sm:mb-4 transition-transform duration-200 group-hover:-translate-y-0.5">
+                <div className="aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3.5 sm:mb-4 transition-transform duration-200 group-hover:-translate-y-0.5">
                   <BookImage
                     src={book.images[0] || ''}
                     alt={book.title}

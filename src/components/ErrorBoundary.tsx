@@ -28,14 +28,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      let friendly = this.state.errorMessage;
+      let friendly = 'An unexpected issue interrupted this view. Please reload to continue.';
       try {
         const parsed = JSON.parse(this.state.errorMessage);
         if (parsed && parsed.error) {
-          friendly = `Database access error (${parsed.operationType || 'operation'}): ${parsed.error}`;
+          friendly = 'Could not load requested data right now. Please sign in or reload the page.';
         }
       } catch {
-        // Keep raw message if not JSON
+        if (this.state.errorMessage && this.state.errorMessage.length < 180) {
+          friendly = this.state.errorMessage;
+        }
       }
 
       return (

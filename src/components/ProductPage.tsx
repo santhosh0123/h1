@@ -8,6 +8,7 @@ import {
 import { resolveBookBuyLinks } from '../utils/buyingLinks';
 import { BookCoverHero } from './BookCoverHero';
 import { BookImage } from './BookImage';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ProductPageProps {
   product: BookProduct;
@@ -80,9 +81,11 @@ export const ProductPage: React.FC<ProductPageProps> = ({
               <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#161615]">
                 {product.title}
               </h2>
-              <p className="text-base sm:text-lg leading-relaxed text-[#3E3B36] whitespace-pre-line first-letter:text-5xl first-letter:font-serif first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:leading-none first-letter:text-[#161615]">
-                {product.description}
-              </p>
+              <MarkdownRenderer
+                content={product.description}
+                variant="editorial"
+                preserveLineBreaks
+              />
             </div>
 
             {buyLinks.length > 0 && (
@@ -237,15 +240,15 @@ export const ProductPage: React.FC<ProductPageProps> = ({
               </button>
             </div>
 
-            <div className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-proximity md:snap-mandatory overscroll-x-contain touch-pan-x sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
+            <div className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-proximity md:snap-mandatory overscroll-x-contain touch-pan-x sm:grid sm:grid-cols-3 sm:gap-6">
               {relatedBooks.slice(0, 3).map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelectBook(item)}
-                  className="snap-start shrink-0 w-[72vw] max-w-[280px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
+                  className="snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
                 >
-                  <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-200 group-hover:-translate-y-0.5">
+                  <div className="aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-200 group-hover:-translate-y-0.5">
                     <BookImage
                       src={item.images[0] || ''}
                       alt={item.title}

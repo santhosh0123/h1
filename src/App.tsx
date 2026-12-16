@@ -5,14 +5,16 @@ import { AboutPage } from './components/AboutPage';
 import { AccountPage } from './components/AccountPage';
 import { AdminPortal } from './components/AdminPortal';
 import { AuthorsPage } from './components/AuthorsPage';
+import { BookCoverHero } from './components/BookCoverHero';
 import { BooksIndexPage } from './components/BooksIndexPage';
 import { CategoryCarousel } from './components/CategoryCarousel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { NewsPage } from './components/NewsPage';
 import { ProductPage } from './components/ProductPage';
-import { PromoCarousel } from './components/PromoCarousel';
 import { SocialLinksRow } from './components/SocialLinksRow';
+import { TermsAcceptanceModal } from './components/TermsAcceptanceModal';
+import { TermsPage } from './components/TermsPage';
 import { STARTER_CATALOG, STARTER_NEWS } from './data/catalogSeed';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -31,58 +33,20 @@ import {
   AppView,
   BookProduct,
   getBookSlug,
+  InitialStorefrontData,
   NewsPost,
-  PromoSlide,
   slugifyAuthorName,
-  slugifyBookTitle,
   StorefrontSettings,
   UserAccount,
 } from './types/store';
+import { findBookBySlug, parseAppUrl } from './utils/routing';
+import { trackBookSelect, trackPageView } from './utils/analytics';
 import { applyRouteSeo } from './utils/seo';
+import { sanitizeContactEmail, sanitizeHrefTarget } from './utils/urlSanitizer';
 
-interface ParsedRoute {
-  view: AppView;
-  bookSlug: string | null;
-  authorSlug: string | null;
-}
-
-function parsePathname(pathname: string): ParsedRoute {
-  const trimmed = pathname.replace(/\/+$/, '') || '/';
-  const clean = trimmed === '/index.html' ? '/' : trimmed;
-  if (clean === '/books') {
-    return { view: 'books', bookSlug: null, authorSlug: null };
-  }
-  if (clean.startsWith('/books/')) {
-    const slug = decodeURIComponent(clean.slice('/books/'.length)).trim();
-    if (slug) {
-      return { view: 'product', bookSlug: slug, authorSlug: null };
-    }
-    return { view: 'books', bookSlug: null, authorSlug: null };
-  }
-  if (clean === '/contact' || clean === '/authors') {
-    return { view: 'contact', bookSlug: null, authorSlug: null };
-  }
-  if (clean.startsWith('/contact/')) {
-    const slug = decodeURIComponent(clean.slice('/contact/'.length)).trim();
-    return { view: 'contact', bookSlug: null, authorSlug: slug || null };
-  }
-  if (clean.startsWith('/authors/')) {
-    const slug = decodeURIComponent(clean.slice('/authors/'.length)).trim();
-    return { view: 'contact', bookSlug: null, authorSlug: slug || null };
-  }
-  if (clean === '/news') {
-    return { view: 'news', bookSlug: null, authorSlug: null };
-  }
-  if (clean === '/about') {
-    return { view: 'about', bookSlug: null, authorSlug: null };
-  }
-  if (clean === '/account') {
-    return { view: 'account', bookSlug: null, authorSlug: null };
-  }
-  if (clean === '/admin') {
-    return { view: 'admin', bookSlug: null, authorSlug: null };
-  }
-  return { view: 'home', bookSlug: null, authorSlug: null };
+export interface AppProps {
+  initialPath?: string;
+  initialData?: InitialStorefrontData;
 }
 
 function pushAppUrl(path: string) {
@@ -97,13 +61,16 @@ function pushAppUrl(path: string) {
   }
 }
 
-export default function App() {
+export default function App({ initialPath, initialData }: AppProps = {}) {
   const initialRoute = useMemo(
     () =>
-      typeof window !== 'undefined'
-        ? parsePathname(window.location.pathname)
-        : { view: 'home' as AppView, bookSlug: null, authorSlug: null },
-    []
+      parseAppUrl(
+        initialPath ??
+          (typeof window !== 'undefined'
+            ? `${window.location.pathname}${window.location.hash}`
+            : '/')
+      ),
+    [initialPath]
   );
 
   const [view, setView] = useState<AppView>(initialRoute.view);
@@ -113,11 +80,10 @@ export default function App() {
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(
     initialRoute.authorSlug
   );
-  const [focusedNewsId, setFocusedNewsId] = useState<string | null>(() => {
-    if (typeof window === 'undefined' || initialRoute.view !== 'news') return null;
-    const raw = window.location.hash.replace(/^#/, '').trim();
-    return raw ? decodeURIComponent(raw) : null;
-  });
+  const [focusedNewsId, setFocusedNewsId] = useState<string | null>(
+    initialRoute.focusedNewsId
+  );
+  const [homeShowcaseIndex, setHomeShowcaseIndex] = useState<number>(0);
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
@@ -125,49 +91,96 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const signInPendingRef = useRef<Promise<User | null> | null>(null);
 
-  const [cloudProducts, setCloudProducts] = useState<BookProduct[]>([]);
-  const [hasCloudProducts, setHasCloudProducts] = useState<boolean>(false);
-  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
-  const [cloudNews, setCloudNews] = useState<NewsPost[]>([]);
-  const [hasCloudNews, setHasCloudNews] = useState<boolean>(false);
-  const [newsLoading, setNewsLoading] = useState<boolean>(true);
+  const [cloudProducts, setCloudProducts] = useState<BookProduct[]>(
+    () => initialData?.products ?? []
+  );
+  const [hasCloudProducts, setHasCloudProducts] = useState<boolean>(() =>
+    Boolean(initialData?.hasCloudProducts)
+  );
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() =>
+    initialData ? false : true
+  );
+  const [cloudNews, setCloudNews] = useState<NewsPost[]>(
+    () => initialData?.news ?? []
+  );
+  const [hasCloudNews, setHasCloudNews] = useState<boolean>(() =>
+    Boolean(initialData?.hasCloudNews)
+  );
+  const [newsLoading, setNewsLoading] = useState<boolean>(() =>
+    initialData ? false : true
+  );
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'catalog' | 'carousel' | 'news' | 'users' | 'settings'
+    'catalog' | 'carousel' | 'footer' | 'news' | 'terms' | 'users' | 'settings'
   >('catalog');
   const [storefrontSettings, setStorefrontSettings] = useState<StorefrontSettings>(
-    DEFAULT_STOREFRONT_SETTINGS
+    () => initialData?.settings ?? DEFAULT_STOREFRONT_SETTINGS
   );
+  const [settingsLoaded, setSettingsLoaded] = useState<boolean>(() =>
+    Boolean(initialData?.settingsLoaded)
+  );
+  const storefrontSettingsRef = useRef<StorefrontSettings>(
+    initialData?.settings ?? DEFAULT_STOREFRONT_SETTINGS
+  );
+  const settingsLoadedRef = useRef<boolean>(Boolean(initialData?.settingsLoaded));
+  const settingsPromiseRef = useRef<Promise<StorefrontSettings> | null>(null);
+  const hasHydratedProductsRef = useRef<boolean>(Boolean(initialData?.hasCloudProducts));
+  const hasHydratedNewsRef = useRef<boolean>(Boolean(initialData?.hasCloudNews));
+  const lastTrackedPathRef = useRef<string | null>(null);
+
+  const loadStorefrontSettingsOnce = useCallback(() => {
+    if (!settingsPromiseRef.current) {
+      settingsPromiseRef.current = fetchStorefrontSettings().then((loaded) => {
+        storefrontSettingsRef.current = loaded;
+        settingsLoadedRef.current = true;
+        setStorefrontSettings(loaded);
+        setSettingsLoaded(true);
+        return loaded;
+      });
+    }
+    return settingsPromiseRef.current;
+  }, []);
+
+  useEffect(() => {
+    storefrontSettingsRef.current = storefrontSettings;
+  }, [storefrontSettings]);
 
   // Sync URL back/forward navigation
   useEffect(() => {
     const handlePopState = () => {
-      const parsed = parsePathname(window.location.pathname);
+      const parsed = parseAppUrl(`${window.location.pathname}${window.location.hash}`);
       setView(parsed.view);
       setSelectedBookSlug(parsed.bookSlug);
       setSelectedAuthorSlug(parsed.authorSlug);
-      const rawHash = window.location.hash.replace(/^#/, '').trim();
-      setFocusedNewsId(
-        parsed.view === 'news' && rawHash ? decodeURIComponent(rawHash) : null
-      );
+      setFocusedNewsId(parsed.focusedNewsId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Auth listener: extract and save Google full name & email to /users/{uid}, and verify separate admin role
+  // Auth listener: verify admin role first, then sync Google account (skipping profile creation until new non-admin users accept Terms)
   useEffect(() => {
+    let active = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       setCurrentUser(user);
       if (user) {
         try {
-          const [syncedAccount, adminFlag] = await Promise.all([
-            syncUserAccountFromGoogle(user),
+          const [adminFlag, activeSettings] = await Promise.all([
             checkIsAdmin(user.uid, user.email, user.emailVerified),
+            settingsLoadedRef.current
+              ? Promise.resolve(storefrontSettingsRef.current)
+              : loadStorefrontSettingsOnce(),
           ]);
-          setUserAccount(syncedAccount);
+          const syncedAccount = await syncUserAccountFromGoogle(user, {
+            skipAutoCreateIfMissing:
+              !adminFlag && activeSettings.termsRequiredForNewUsers,
+          });
+          if (!active) return;
           setIsAdmin(adminFlag);
+          setUserAccount(syncedAccount);
         } catch {
+          if (!active) return;
           setUserAccount(null);
           setIsAdmin(false);
         }
@@ -175,10 +188,15 @@ export default function App() {
         setUserAccount(null);
         setIsAdmin(false);
       }
-      setAuthLoading(false);
+      if (active) {
+        setAuthLoading(false);
+      }
     });
-    return unsub;
-  }, []);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [loadStorefrontSettingsOnce]);
 
   // Only admins can view the Admin page; redirect non-admins cleanly
   useEffect(() => {
@@ -189,44 +207,56 @@ export default function App() {
   }, [authLoading, view, isAdmin]);
 
   const loadCatalog = useCallback(async () => {
-    setCatalogLoading(true);
+    if (!hasHydratedProductsRef.current) {
+      setCatalogLoading(true);
+    }
     try {
       const items = isAdmin
         ? await fetchAllProductsAdmin()
         : await fetchPublicProducts();
       if (items.length > 0) {
+        hasHydratedProductsRef.current = true;
         setCloudProducts(items);
         setHasCloudProducts(true);
       } else {
+        hasHydratedProductsRef.current = false;
         setCloudProducts([]);
         setHasCloudProducts(false);
       }
     } catch (err) {
       console.error('Failed to fetch catalog:', err);
-      setCloudProducts([]);
-      setHasCloudProducts(false);
+      if (!hasHydratedProductsRef.current) {
+        setCloudProducts([]);
+        setHasCloudProducts(false);
+      }
     } finally {
       setCatalogLoading(false);
     }
   }, [isAdmin]);
 
   const loadNews = useCallback(async () => {
-    setNewsLoading(true);
+    if (!hasHydratedNewsRef.current) {
+      setNewsLoading(true);
+    }
     try {
       const items = isAdmin
         ? await fetchAllNewsAdmin()
         : await fetchPublicNews();
       if (items.length > 0) {
+        hasHydratedNewsRef.current = true;
         setCloudNews(items);
         setHasCloudNews(true);
       } else {
+        hasHydratedNewsRef.current = false;
         setCloudNews([]);
         setHasCloudNews(false);
       }
     } catch (err) {
       console.error('Failed to fetch news:', err);
-      setCloudNews([]);
-      setHasCloudNews(false);
+      if (!hasHydratedNewsRef.current) {
+        setCloudNews([]);
+        setHasCloudNews(false);
+      }
     } finally {
       setNewsLoading(false);
     }
@@ -240,8 +270,8 @@ export default function App() {
   }, [authLoading, loadCatalog, loadNews]);
 
   useEffect(() => {
-    void fetchStorefrontSettings().then(setStorefrontSettings);
-  }, []);
+    void loadStorefrontSettingsOnce();
+  }, [loadStorefrontSettingsOnce]);
 
   const effectiveCatalog = useMemo(() => {
     return hasCloudProducts ? cloudProducts : STARTER_CATALOG;
@@ -260,13 +290,22 @@ export default function App() {
   }, [effectiveNews]);
 
   const groupedByCategory = useMemo(() => {
-    const groups = new Map<string, BookProduct[]>();
+    const groups = new Map<string, { label: string; books: BookProduct[] }>();
     for (const book of activeStorefrontBooks) {
-      const existing = groups.get(book.category) ?? [];
-      existing.push(book);
-      groups.set(book.category, existing);
+      const rawCat = (book.category || '').trim() || 'Uncategorized';
+      const key = rawCat.toLowerCase();
+      const existing = groups.get(key);
+      if (existing) {
+        existing.books.push(book);
+      } else {
+        groups.set(key, { label: rawCat, books: [book] });
+      }
     }
-    const entries = Array.from(groups.entries());
+
+    const entries: Array<[string, BookProduct[]]> = Array.from(groups.values()).map(
+      (g) => [g.label, g.books]
+    );
+
     const configuredOrder = storefrontSettings.homeCategoryOrder || [];
     if (configuredOrder.length === 0) {
       return entries;
@@ -291,7 +330,8 @@ export default function App() {
   }, [activeStorefrontBooks, storefrontSettings.homeCategoryOrder]);
 
   const homeNewsletterData = useMemo(() => {
-    if (!storefrontSettings.homeNewsletterEnabled) return null;
+    // Never render a default newsletter banner before Firestore settings confirm it is enabled
+    if (!settingsLoaded || !storefrontSettings.homeNewsletterEnabled) return null;
     const targetId = storefrontSettings.homeNewsletterNewsId?.trim();
     const matchedPost = targetId
       ? publicNewsPosts.find((p) => p.id === targetId) ?? publicNewsPosts[0] ?? null
@@ -320,22 +360,12 @@ export default function App() {
       position:
         storefrontSettings.homeNewsletterPosition === 'bottom' ? 'bottom' : 'top',
     };
-  }, [storefrontSettings, publicNewsPosts]);
+  }, [settingsLoaded, storefrontSettings, publicNewsPosts]);
 
   const selectedBook = useMemo(() => {
     if (!selectedBookSlug) return null;
-    const target = selectedBookSlug.toLowerCase();
-    return (
-      effectiveCatalog.find(
-        (b) =>
-          getBookSlug(b).toLowerCase() === target ||
-          slugifyBookTitle(b.title) === target ||
-          b.id.toLowerCase() === target
-      ) ??
-      activeStorefrontBooks[0] ??
-      null
-    );
-  }, [selectedBookSlug, effectiveCatalog, activeStorefrontBooks]);
+    return findBookBySlug(effectiveCatalog, selectedBookSlug);
+  }, [selectedBookSlug, effectiveCatalog]);
 
   const relatedBooks = useMemo(() => {
     if (!selectedBook) return [];
@@ -344,30 +374,26 @@ export default function App() {
     );
   }, [selectedBook, activeStorefrontBooks]);
 
-  const carouselSlides: PromoSlide[] = useMemo(() => {
+  const featuredShowcaseBooks: BookProduct[] = useMemo(() => {
     const configuredIds = storefrontSettings.carouselBookIds || [];
-    let selectedBooks = activeStorefrontBooks;
     if (configuredIds.length > 0) {
       const picked = configuredIds
         .map((id) => activeStorefrontBooks.find((b) => b.id === id))
         .filter((b): b is BookProduct => Boolean(b));
       if (picked.length > 0) {
-        selectedBooks = picked;
+        return picked;
       }
     }
-
-    return selectedBooks.map((book) => ({
-      id: book.id,
-      eyebrow: `${book.category} · ${book.publicationYear || 2026}`,
-      headline: book.title,
-      subtitle: '',
-      ctaLabel: 'Explore the Edition',
-      targetProductId: book.id,
-      image: book.images[0] || '',
-    }));
+    return activeStorefrontBooks;
   }, [activeStorefrontBooks, storefrontSettings.carouselBookIds]);
 
-  // Keep page SEO title, description, OpenGraph, Twitter, canonical, and Book JSON-LD synchronized
+  const safeHomeShowcaseIndex =
+    featuredShowcaseBooks.length > 0
+      ? Math.min(homeShowcaseIndex, featuredShowcaseBooks.length - 1)
+      : 0;
+  const activeHomeHeroBook = featuredShowcaseBooks[safeHomeShowcaseIndex] ?? null;
+
+  // Keep page SEO title, description, OpenGraph, Twitter, canonical, Book JSON-LD, and SPA analytics synchronized
   useEffect(() => {
     applyRouteSeo({
       view,
@@ -375,6 +401,31 @@ export default function App() {
       selectedAuthorSlug,
       books: activeStorefrontBooks,
     });
+
+    if (typeof window === 'undefined') return;
+    const rawPath = window.location.pathname || '/';
+    const normalizedPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : '/';
+
+    if (lastTrackedPathRef.current === null) {
+      lastTrackedPathRef.current = view === 'admin' ? '/admin' : normalizedPath;
+      return;
+    }
+
+    if (view === 'admin' || normalizedPath === '/admin' || normalizedPath.startsWith('/admin/')) {
+      lastTrackedPathRef.current = '/admin';
+      return;
+    }
+
+    if (normalizedPath !== lastTrackedPathRef.current) {
+      lastTrackedPathRef.current = normalizedPath;
+      trackPageView({
+        path: normalizedPath,
+        title: document.title,
+        view,
+        book: selectedBook,
+        authorSlug: selectedAuthorSlug,
+      });
+    }
   }, [view, selectedBook, selectedAuthorSlug, activeStorefrontBooks]);
 
   const handleNavigate = (nextView: AppView) => {
@@ -404,6 +455,7 @@ export default function App() {
     else if (resolvedView === 'contact') pushAppUrl('/contact');
     else if (resolvedView === 'news') pushAppUrl('/news');
     else if (resolvedView === 'about') pushAppUrl('/about');
+    else if (resolvedView === 'terms') pushAppUrl('/terms');
     else if (resolvedView === 'account') pushAppUrl('/account');
     else if (resolvedView === 'admin') pushAppUrl('/admin');
 
@@ -411,20 +463,17 @@ export default function App() {
   };
 
   const handleNavigatePath = (rawPath: string) => {
-    const [pathOnly, hashOnly] = rawPath.split('#');
-    const parsed = parsePathname(pathOnly);
+    const parsed = parseAppUrl(rawPath);
     if (parsed.view === 'admin' && !isAdmin) {
       handleNavigate('account');
       return;
     }
     setSelectedBookSlug(parsed.bookSlug);
     setSelectedAuthorSlug(parsed.authorSlug);
-    setFocusedNewsId(
-      parsed.view === 'news' && hashOnly ? decodeURIComponent(hashOnly) : null
-    );
+    setFocusedNewsId(parsed.focusedNewsId);
     setView(parsed.view);
     pushAppUrl(rawPath.startsWith('/') ? rawPath : `/${rawPath}`);
-    if (!(parsed.view === 'news' && hashOnly)) {
+    if (!(parsed.view === 'news' && parsed.focusedNewsId)) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -446,7 +495,24 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectBook = (book: BookProduct, scrollToDetails = false) => {
+  const handleEditTermsInAdmin = () => {
+    if (!isAdmin) return;
+    setAdminInitialTab('terms');
+    setView('admin');
+    pushAppUrl('/admin');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectBook = (
+    book: BookProduct,
+    scrollToDetails = false,
+    sourceSurface?: string
+  ) => {
+    trackBookSelect({
+      book,
+      currentView: view,
+      sourceSurface,
+    });
     const slug = getBookSlug(book);
     setSelectedBookSlug(slug);
     setView('product');
@@ -480,17 +546,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handlePromoAction = (slide: PromoSlide) => {
-    if (slide.targetProductId) {
-      const target = activeStorefrontBooks.find((b) => b.id === slide.targetProductId);
-      if (target) {
-        handleSelectBook(target);
-        return;
-      }
-    }
-    handleNavigate('books');
-  };
-
   const handleSignInGoogle = async (): Promise<User | null> => {
     if (signInPendingRef.current) {
       return signInPendingRef.current;
@@ -499,14 +554,6 @@ export default function App() {
     const runSignIn = (async () => {
       try {
         const result = await signInWithPopup(auth, googleProvider);
-        if (result.user) {
-          try {
-            const synced = await syncUserAccountFromGoogle(result.user);
-            setUserAccount(synced);
-          } catch {
-            // Fallback handled in onAuthStateChanged
-          }
-        }
         return result.user;
       } catch (err: unknown) {
         const code =
@@ -548,6 +595,17 @@ export default function App() {
     await loadNews();
   };
 
+  const showTermsAcceptanceModal = Boolean(
+    !authLoading &&
+      settingsLoaded &&
+      currentUser &&
+      currentUser.emailVerified &&
+      !isAdmin &&
+      storefrontSettings.termsRequiredForNewUsers &&
+      (!userAccount?.termsAccepted ||
+        (userAccount.termsAcceptedVersion ?? 0) < (storefrontSettings.termsVersion || 1))
+  );
+
   return (
     <ErrorBoundary>
       <div className="min-h-screen flex flex-col bg-[#FAFAF8] text-[#161615]">
@@ -562,12 +620,22 @@ export default function App() {
 
         {view === 'home' && (
           <main className="flex-1">
-            {/* Hero Book Carousel (Admin-curated or current active books) */}
-            {carouselSlides.length > 0 && (
-              <PromoCarousel
-                slides={carouselSlides}
-                onSelectSlideAction={handlePromoAction}
-              />
+            {/* Home Carousel using the Book Hero Banner inside the classic 16:7 editorial frame */}
+            {activeHomeHeroBook && (
+              <div className="max-w-[1280px] mx-auto px-3.5 sm:px-8 pt-4 sm:pt-6 pb-2 sm:pb-4">
+                <BookCoverHero
+                  book={activeHomeHeroBook}
+                  storefrontSettings={storefrontSettings}
+                  showcaseBooks={featuredShowcaseBooks}
+                  activeShowcaseIndex={safeHomeShowcaseIndex}
+                  onSelectShowcaseIndex={setHomeShowcaseIndex}
+                  primaryActionMode="open-book"
+                  variant="carousel"
+                  onExploreBook={(book) => handleSelectBook(book, false, 'hero_carousel')}
+                  onMeetAuthor={handleMeetAuthor}
+                  onMorePublications={() => handleNavigate('books')}
+                />
+              </div>
             )}
 
             {/* Customizable Press Newsletter Spotlight (Top Placement) */}
@@ -644,7 +712,7 @@ export default function App() {
                     key={catName}
                     category={catName}
                     books={catBooks}
-                    onSelectBook={(book) => handleSelectBook(book)}
+                    onSelectBook={(book) => handleSelectBook(book, false, 'category_carousel')}
                   />
                 ))
               )}
@@ -704,7 +772,7 @@ export default function App() {
             <BooksIndexPage
               books={activeStorefrontBooks}
               loading={catalogLoading}
-              onSelectBook={(book) => handleSelectBook(book)}
+              onSelectBook={(book) => handleSelectBook(book, false, 'books_index')}
             />
           </div>
         )}
@@ -717,7 +785,7 @@ export default function App() {
               storefrontSettings={storefrontSettings}
               onSelectAuthor={handleSelectAuthorName}
               onBackToAuthors={() => handleNavigate('contact')}
-              onSelectBook={(book) => handleSelectBook(book)}
+              onSelectBook={(book) => handleSelectBook(book, false, 'author_profile')}
               onNavigate={handleNavigate}
             />
           </div>
@@ -745,6 +813,18 @@ export default function App() {
           </div>
         )}
 
+        {view === 'terms' && (
+          <div className="flex-1">
+            <TermsPage
+              storefrontSettings={storefrontSettings}
+              isAdmin={isAdmin}
+              onEditTermsInAdmin={handleEditTermsInAdmin}
+              onNavigate={handleNavigate}
+              onNavigatePath={handleNavigatePath}
+            />
+          </div>
+        )}
+
         {view === 'product' && selectedBook && (
           <div className="flex-1">
             <ProductPage
@@ -753,9 +833,34 @@ export default function App() {
               storefrontSettings={storefrontSettings}
               onMorePublications={() => handleNavigate('books')}
               onMeetAuthor={handleMeetAuthor}
-              onSelectBook={(book) => handleSelectBook(book)}
+              onSelectBook={(book) => handleSelectBook(book, false, 'related_books')}
             />
           </div>
+        )}
+
+        {view === 'product' && !selectedBook && (
+          <main className="flex-1 max-w-[1280px] mx-auto px-4 sm:px-8 py-20 text-center space-y-4">
+            {catalogLoading ? (
+              <p className="text-sm text-[#6B665D]">Loading edition details...</p>
+            ) : (
+              <div className="max-w-md mx-auto bg-white border border-[#E5E1D8] rounded-xl p-8 space-y-4">
+                <h1 className="font-serif text-2xl font-semibold text-[#161615]">
+                  Edition Not Found
+                </h1>
+                <p className="text-sm text-[#5A5751]">
+                  This publication may have moved or is not currently listed in the active catalog.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('books')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#161615] hover:bg-[#B83B28] text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  <span>Browse All Publications</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </main>
         )}
 
         {view === 'account' && (
@@ -796,129 +901,214 @@ export default function App() {
           </div>
         )}
 
-        {/* Quiet Editorial Footer with Brief Pre-Merger Header Navigation & Editable Social Links */}
+        {/* Quiet Editorial Footer (Completely Customizable from Admin Portal) */}
         <footer id="contact" className="border-t border-[#E5E1D8] bg-[#F3F1EC] mt-auto">
           <div className="max-w-[1280px] mx-auto px-3.5 sm:px-8 py-7 sm:py-9 space-y-5">
-            {/* Brief Pre-Merger Header Info Row */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-[#E5E1D8]">
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('home')}
-                  className="font-serif text-lg font-semibold text-[#161615] hover:text-[#7A3222] transition-colors cursor-pointer"
-                >
-                  h1 Publishing
-                </button>
-                <span className="text-xs text-[#6B665D]">
-                  Independent literary &amp; monograph publishing house
-                </span>
-              </div>
+            {(() => {
+              const footerTitle = storefrontSettings.footerBrandTitle.trim();
+              const footerTagline = storefrontSettings.footerTagline.trim();
+              const showFooterNav =
+                storefrontSettings.footerShowNav &&
+                storefrontSettings.footerNavLinks.length > 0;
+              const showColumns =
+                storefrontSettings.footerShowColumns &&
+                storefrontSettings.footerColumns.length > 0;
+              const colCount = storefrontSettings.footerColumns.length;
+              const colsGridClass =
+                colCount === 1
+                  ? 'grid-cols-1'
+                  : colCount === 2
+                  ? 'grid-cols-1 md:grid-cols-2'
+                  : colCount >= 4
+                  ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4'
+                  : 'grid-cols-1 md:grid-cols-3';
+              const showBottomRow =
+                storefrontSettings.footerShowSocial ||
+                Boolean(storefrontSettings.footerCopyright.trim());
+              const copyrightYear = initialData?.ssrYear ?? new Date().getFullYear();
+              const copyrightText = storefrontSettings.footerCopyright
+                .replace(/\{year\}/gi, String(copyrightYear))
+                .trim();
 
-              <nav
-                aria-label="Footer navigation"
-                className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[#45423D]"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('home')}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  Home
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('books')}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  Books
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleNavigate('contact');
-                    window.setTimeout(() => {
-                      const el = document.getElementById('authors');
-                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 90);
-                  }}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  Authors
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('news')}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  News
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('about')}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  About Us
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('contact')}
-                  className="hover:text-[#161615] transition-colors cursor-pointer"
-                >
-                  Contact
-                </button>
-              </nav>
-            </div>
+              return (
+                <>
+                  {/* Top Footer Brand & Navigation Row */}
+                  {(footerTitle || footerTagline || showFooterNav) && (
+                    <div
+                      className={`flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                        showColumns || showBottomRow ? 'pb-5 border-b border-[#E5E1D8]' : ''
+                      }`}
+                    >
+                      {(footerTitle || footerTagline) && (
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                          {footerTitle && (
+                            <button
+                              type="button"
+                              onClick={() => handleNavigate('home')}
+                              className="font-serif text-lg font-semibold text-[#161615] hover:text-[#7A3222] transition-colors cursor-pointer"
+                            >
+                              {footerTitle}
+                            </button>
+                          )}
+                          {footerTagline && (
+                            <span className="text-xs text-[#6B665D]">{footerTagline}</span>
+                          )}
+                        </div>
+                      )}
 
-            {/* Editorial Press Tidbits */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-4 border-b border-[#E5E1D8] text-xs leading-relaxed text-[#5A5751]">
-              <div className="space-y-1">
-                <p className="font-semibold uppercase tracking-[0.12em] text-[#736E65] text-[10px]">
-                  Bookmaking &amp; Paper
-                </p>
-                <p>
-                  Smyth-sewn linen bindings on uncoated 120gsm Munken archival cotton stock built to lay flat.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="font-semibold uppercase tracking-[0.12em] text-[#736E65] text-[10px]">
-                  Editorial Desks
-                </p>
-                <p>
-                  London · Zurich · Tokyo — Quarterly monographs, botanical field notes, and quiet letters.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="font-semibold uppercase tracking-[0.12em] text-[#736E65] text-[10px]">
-                  Colophon &amp; Archive
-                </p>
-                <p>
-                  Typeset in Fraunces &amp; Plus Jakarta Sans with verifiable ISBN-13 library records on every edition.
-                </p>
-              </div>
-            </div>
+                      {showFooterNav && (
+                        <nav
+                          aria-label="Footer navigation"
+                          className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[#45423D]"
+                        >
+                          {storefrontSettings.footerNavLinks.map((link, idx) => {
+                            const target = link.target.trim();
+                            if (
+                              target === 'home' ||
+                              target === 'books' ||
+                              target === 'news' ||
+                              target === 'about' ||
+                              target === 'contact' ||
+                              target === 'terms'
+                            ) {
+                              return (
+                                <button
+                                  key={`${link.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => handleNavigate(target)}
+                                  className="hover:text-[#161615] transition-colors cursor-pointer"
+                                >
+                                  {link.label}
+                                </button>
+                              );
+                            }
+                            if (target === 'authors') {
+                              return (
+                                <button
+                                  key={`${link.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    handleNavigate('contact');
+                                    window.setTimeout(() => {
+                                      const el = document.getElementById('authors');
+                                      if (el) {
+                                        el.scrollIntoView({
+                                          behavior: 'smooth',
+                                          block: 'start',
+                                        });
+                                      }
+                                    }, 90);
+                                  }}
+                                  className="hover:text-[#161615] transition-colors cursor-pointer"
+                                >
+                                  {link.label}
+                                </button>
+                              );
+                            }
+                            const safeLink = sanitizeHrefTarget(target, {
+                              allowInternalPaths: true,
+                              allowMailto: true,
+                            });
+                            if (!safeLink) return null;
+                            if (safeLink.isInternal) {
+                              return (
+                                <a
+                                  key={`${link.label}-${idx}`}
+                                  href={safeLink.href}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    handleNavigatePath(safeLink.href);
+                                  }}
+                                  className="hover:text-[#161615] transition-colors"
+                                >
+                                  {link.label}
+                                </a>
+                              );
+                            }
+                            const isExternal = /^https?:\/\//i.test(safeLink.href);
+                            return (
+                              <a
+                                key={`${link.label}-${idx}`}
+                                href={safeLink.href}
+                                target={isExternal ? '_blank' : undefined}
+                                rel={isExternal ? 'noopener noreferrer' : undefined}
+                                className="hover:text-[#161615] transition-colors"
+                              >
+                                {link.label}
+                              </a>
+                            );
+                          })}
+                        </nav>
+                      )}
+                    </div>
+                  )}
 
-            {/* Social Links, Email & Copyright */}
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs text-[#5A5751]">
-                <SocialLinksRow settings={storefrontSettings} />
-                {storefrontSettings.contactEmail.trim() && (
-                  <a
-                    href={`mailto:${storefrontSettings.contactEmail.trim()}`}
-                    aria-label="Email h1 Publishing"
-                    className="inline-flex items-center gap-1.5 hover:text-[#161615] transition-colors"
-                  >
-                    <Mail className="w-4 h-4" strokeWidth={1.75} />
-                    <span>{storefrontSettings.contactEmail.trim()}</span>
-                  </a>
-                )}
-              </div>
+                  {/* Middle Customizable Footer Columns */}
+                  {showColumns && (
+                    <div
+                      className={`grid ${colsGridClass} gap-4 ${
+                        showBottomRow ? 'py-4 border-b border-[#E5E1D8]' : 'pt-1'
+                      } text-xs leading-relaxed text-[#5A5751]`}
+                    >
+                      {storefrontSettings.footerColumns.map((col, idx) => (
+                        <div key={`footer-col-${idx}`} className="space-y-1">
+                          {col.heading.trim() && (
+                            <p className="font-semibold uppercase tracking-[0.12em] text-[#736E65] text-[10px]">
+                              {col.heading.trim()}
+                            </p>
+                          )}
+                          {col.body.trim() && <p>{col.body.trim()}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-              <span className="text-xs text-[#8A8479]">
-                © {new Date().getFullYear()} h1 Publishing. All rights reserved.
-              </span>
-            </div>
+                  {/* Bottom Social Links, Email & Copyright */}
+                  {showBottomRow && (
+                    <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                      {storefrontSettings.footerShowSocial ? (
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs text-[#5A5751]">
+                          <SocialLinksRow settings={storefrontSettings} />
+                          {(() => {
+                            const safeEmail = sanitizeContactEmail(storefrontSettings.contactEmail);
+                            if (!safeEmail) return null;
+                            return (
+                              <a
+                                href={`mailto:${safeEmail}`}
+                                aria-label="Email h1 Publishing"
+                                className="inline-flex items-center gap-1.5 hover:text-[#161615] transition-colors"
+                              >
+                                <Mail className="w-4 h-4" strokeWidth={1.75} />
+                                <span>{safeEmail}</span>
+                              </a>
+                            );
+                          })()}
+                        </div>
+                      ) : (
+                        <div />
+                      )}
+
+                      {copyrightText && (
+                        <span className="text-xs text-[#8A8479]">{copyrightText}</span>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </footer>
+
+        {currentUser && (
+          <TermsAcceptanceModal
+            open={showTermsAcceptanceModal}
+            user={currentUser}
+            userAccount={userAccount}
+            storefrontSettings={storefrontSettings}
+            onAccepted={(updated) => setUserAccount(updated)}
+            onDeclineSignOut={handleSignOut}
+          />
+        )}
       </div>
     </ErrorBoundary>
   );

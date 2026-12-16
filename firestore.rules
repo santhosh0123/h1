@@ -30,9 +30,30 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email in ['kevin.santhosh@gmail.com', 'thomas.santhosh@gmail.com']
+        (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          (
+            request.auth.token.email in ['kevin.santhosh@gmail.com', 'thomas.santhosh@gmail.com'] ||
+            request.auth.token.email.lower() in ['kevin.santhosh@gmail.com', 'thomas.santhosh@gmail.com']
+          )
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isSafeImageUri(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 2000
+        && val.matches('^(https?://|plate://|/[^/]).*');
+    }
+
+    function isSafeHttpUrl(val, maxLen) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= maxLen
+        && val.matches('^https?://.*');
     }
 
     // --- Validation Blueprints ---
@@ -55,7 +76,7 @@ service cloud.firestore {
         && data.offerPrice is number && data.offerPrice > 0 && data.offerPrice <= data.regularPrice
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
         && data.images is list && data.images.size() >= 1 && data.images.size() <= 10
-        && data.images[0] is string && data.images[0].size() >= 1 && data.images[0].size() <= 2000
+        && isSafeImageUri(data.images[0])
         && data.isActive is bool
         && (!('author' in data) || (data.author is string && data.author.size() <= 120))
         && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 40))
@@ -63,8 +84,8 @@ service cloud.firestore {
         && (!('pages' in data) || (data.pages is int && data.pages >= 1 && data.pages <= 10000))
         && (!('publicationYear' in data) || (data.publicationYear is int && data.publicationYear >= 1800 && data.publicationYear <= 2100))
         && (!('publisher' in data) || (data.publisher is string && data.publisher.size() <= 120))
-        && (!('amazonUrl' in data) || (data.amazonUrl is string && data.amazonUrl.size() <= 600))
-        && (!('secondaryUrl' in data) || (data.secondaryUrl is string && data.secondaryUrl.size() <= 600))
+        && (!('amazonUrl' in data) || (data.amazonUrl is string && (data.amazonUrl == '' || isSafeHttpUrl(data.amazonUrl, 600))))
+        && (!('secondaryUrl' in data) || (data.secondaryUrl is string && (data.secondaryUrl == '' || isSafeHttpUrl(data.secondaryUrl, 600))))
         && (!('buyLinks' in data) || (
           data.buyLinks is list
           && data.buyLinks.size() <= 6
@@ -75,7 +96,7 @@ service cloud.firestore {
               && data.buyLinks[0].keys().hasAll(['label', 'url'])
               && data.buyLinks[0].keys().hasOnly(['label', 'url'])
               && data.buyLinks[0].label is string && data.buyLinks[0].label.size() >= 1 && data.buyLinks[0].label.size() <= 80
-              && data.buyLinks[0].url is string && data.buyLinks[0].url.size() >= 1 && data.buyLinks[0].url.size() <= 600
+              && isSafeHttpUrl(data.buyLinks[0].url, 600)
             )
           )
         ))
@@ -96,11 +117,11 @@ service cloud.firestore {
         ))
         && (!('heroEyebrow' in data) || (data.heroEyebrow is string && data.heroEyebrow.size() <= 160))
         && (!('heroTagline' in data) || (data.heroTagline is string && data.heroTagline.size() <= 240))
-        && (!('heroSubtitle' in data) || (data.heroSubtitle is string && data.heroSubtitle.size() <= 600))
+        && (!('heroSubtitle' in data) || (data.heroSubtitle is string && data.heroSubtitle.size() <= 150))
         && (!('heroScrim' in data) || (data.heroScrim in ['default', 'light', 'balanced', 'deep']))
-        && (!('heroBackgroundImage' in data) || (data.heroBackgroundImage is string && data.heroBackgroundImage.size() <= 2000))
-        && (!('heroPageImage' in data) || (data.heroPageImage is string && data.heroPageImage.size() <= 2000))
-        && (!('heroCoverImage' in data) || (data.heroCoverImage is string && data.heroCoverImage.size() <= 2000))
+        && (!('heroBackgroundImage' in data) || (data.heroBackgroundImage is string && (data.heroBackgroundImage == '' || isSafeImageUri(data.heroBackgroundImage))))
+        && (!('heroPageImage' in data) || (data.heroPageImage is string && (data.heroPageImage == '' || isSafeImageUri(data.heroPageImage))))
+        && (!('heroCoverImage' in data) || (data.heroCoverImage is string && (data.heroCoverImage == '' || isSafeImageUri(data.heroCoverImage))))
         && (!('slug' in data) || (data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9-]+$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -125,6 +146,10 @@ service cloud.firestore {
           'carouselBookIds', 'homeCategoryOrder',
           'homeNewsletterEnabled', 'homeNewsletterEyebrow', 'homeNewsletterTitle',
           'homeNewsletterDescription', 'homeNewsletterCtaLabel', 'homeNewsletterNewsId', 'homeNewsletterPosition',
+          'footerBrandTitle', 'footerTagline', 'footerShowNav', 'footerNavLinks',
+          'footerShowColumns', 'footerColumns', 'footerShowSocial', 'footerCopyright',
+          'termsEnabled', 'termsRequiredForNewUsers', 'termsTitle', 'termsContent',
+          'termsVersion', 'termsUpdatedDate',
           'updatedAt'
         ])
         && data.directBagEnabled is bool
@@ -135,24 +160,24 @@ service cloud.firestore {
         && data.secondaryLabel is string && data.secondaryLabel.size() >= 1 && data.secondaryLabel.size() <= 80
         && data.secondaryUrlTemplate is string && data.secondaryUrlTemplate.size() <= 600
         && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160))
-        && (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 600))
-        && (!('twitterUrl' in data) || (data.twitterUrl is string && data.twitterUrl.size() <= 600))
-        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 600))
+        && (!('instagramUrl' in data) || (data.instagramUrl is string && (data.instagramUrl == '' || isSafeHttpUrl(data.instagramUrl, 600))))
+        && (!('twitterUrl' in data) || (data.twitterUrl is string && (data.twitterUrl == '' || isSafeHttpUrl(data.twitterUrl, 600))))
+        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && (data.youtubeUrl == '' || isSafeHttpUrl(data.youtubeUrl, 600))))
         && (!('instagramEnabled' in data) || data.instagramEnabled is bool)
         && (!('twitterEnabled' in data) || data.twitterEnabled is bool)
         && (!('youtubeEnabled' in data) || data.youtubeEnabled is bool)
         && (!('facebookEnabled' in data) || data.facebookEnabled is bool)
-        && (!('facebookUrl' in data) || (data.facebookUrl is string && data.facebookUrl.size() <= 600))
+        && (!('facebookUrl' in data) || (data.facebookUrl is string && (data.facebookUrl == '' || isSafeHttpUrl(data.facebookUrl, 600))))
         && (!('linkedinEnabled' in data) || data.linkedinEnabled is bool)
-        && (!('linkedinUrl' in data) || (data.linkedinUrl is string && data.linkedinUrl.size() <= 600))
+        && (!('linkedinUrl' in data) || (data.linkedinUrl is string && (data.linkedinUrl == '' || isSafeHttpUrl(data.linkedinUrl, 600))))
         && (!('threadsEnabled' in data) || data.threadsEnabled is bool)
-        && (!('threadsUrl' in data) || (data.threadsUrl is string && data.threadsUrl.size() <= 600))
+        && (!('threadsUrl' in data) || (data.threadsUrl is string && (data.threadsUrl == '' || isSafeHttpUrl(data.threadsUrl, 600))))
         && (!('tiktokEnabled' in data) || data.tiktokEnabled is bool)
-        && (!('tiktokUrl' in data) || (data.tiktokUrl is string && data.tiktokUrl.size() <= 600))
+        && (!('tiktokUrl' in data) || (data.tiktokUrl is string && (data.tiktokUrl == '' || isSafeHttpUrl(data.tiktokUrl, 600))))
         && (!('pinterestEnabled' in data) || data.pinterestEnabled is bool)
-        && (!('pinterestUrl' in data) || (data.pinterestUrl is string && data.pinterestUrl.size() <= 600))
+        && (!('pinterestUrl' in data) || (data.pinterestUrl is string && (data.pinterestUrl == '' || isSafeHttpUrl(data.pinterestUrl, 600))))
         && (!('mastodonEnabled' in data) || data.mastodonEnabled is bool)
-        && (!('mastodonUrl' in data) || (data.mastodonUrl is string && data.mastodonUrl.size() <= 600))
+        && (!('mastodonUrl' in data) || (data.mastodonUrl is string && (data.mastodonUrl == '' || isSafeHttpUrl(data.mastodonUrl, 600))))
         && (!('heroStyle' in data) || (data.heroStyle in ['editorial', 'modal']))
         && (!('heroScrim' in data) || (data.heroScrim in ['light', 'balanced', 'deep']))
         && (!('heroExploreLabel' in data) || (data.heroExploreLabel is string && data.heroExploreLabel.size() <= 60))
@@ -180,6 +205,47 @@ service cloud.firestore {
         && (!('homeNewsletterCtaLabel' in data) || (data.homeNewsletterCtaLabel is string && data.homeNewsletterCtaLabel.size() <= 60))
         && (!('homeNewsletterNewsId' in data) || (data.homeNewsletterNewsId is string && data.homeNewsletterNewsId.size() <= 128))
         && (!('homeNewsletterPosition' in data) || (data.homeNewsletterPosition in ['top', 'bottom']))
+        && (!('footerBrandTitle' in data) || (data.footerBrandTitle is string && data.footerBrandTitle.size() <= 80))
+        && (!('footerTagline' in data) || (data.footerTagline is string && data.footerTagline.size() <= 200))
+        && (!('footerShowNav' in data) || data.footerShowNav is bool)
+        && (!('footerNavLinks' in data) || (
+          data.footerNavLinks is list
+          && data.footerNavLinks.size() <= 10
+          && (
+            data.footerNavLinks.size() == 0
+            || (
+              data.footerNavLinks[0] is map
+              && data.footerNavLinks[0].keys().hasAll(['label', 'target'])
+              && data.footerNavLinks[0].keys().hasOnly(['label', 'target'])
+              && data.footerNavLinks[0].label is string && data.footerNavLinks[0].label.size() >= 1 && data.footerNavLinks[0].label.size() <= 60
+              && data.footerNavLinks[0].target is string && data.footerNavLinks[0].target.size() >= 1 && data.footerNavLinks[0].target.size() <= 300
+              && data.footerNavLinks[0].target.matches('^(home|books|authors|news|about|contact|terms|https?://.*|mailto:[^\\s@<>]+@[^\\s@<>]+\\..*|/|/[^/].*)$')
+            )
+          )
+        ))
+        && (!('footerShowColumns' in data) || data.footerShowColumns is bool)
+        && (!('footerColumns' in data) || (
+          data.footerColumns is list
+          && data.footerColumns.size() <= 4
+          && (
+            data.footerColumns.size() == 0
+            || (
+              data.footerColumns[0] is map
+              && data.footerColumns[0].keys().hasAll(['heading', 'body'])
+              && data.footerColumns[0].keys().hasOnly(['heading', 'body'])
+              && data.footerColumns[0].heading is string && data.footerColumns[0].heading.size() <= 80
+              && data.footerColumns[0].body is string && data.footerColumns[0].body.size() <= 400
+            )
+          )
+        ))
+        && (!('footerShowSocial' in data) || data.footerShowSocial is bool)
+        && (!('footerCopyright' in data) || (data.footerCopyright is string && data.footerCopyright.size() <= 160))
+        && (!('termsEnabled' in data) || data.termsEnabled is bool)
+        && (!('termsRequiredForNewUsers' in data) || data.termsRequiredForNewUsers is bool)
+        && (!('termsTitle' in data) || (data.termsTitle is string && data.termsTitle.size() >= 1 && data.termsTitle.size() <= 160))
+        && (!('termsContent' in data) || (data.termsContent is string && data.termsContent.size() >= 1 && data.termsContent.size() <= 15000))
+        && (!('termsVersion' in data) || (data.termsVersion is int && data.termsVersion >= 1 && data.termsVersion <= 10000))
+        && (!('termsUpdatedDate' in data) || (data.termsUpdatedDate is string && data.termsUpdatedDate.size() <= 40))
         && data.updatedAt is timestamp;
     }
 
@@ -195,7 +261,7 @@ service cloud.firestore {
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 400))
         && data.markdownContent is string && data.markdownContent.size() >= 1 && data.markdownContent.size() <= 15000
         && data.publishedDate is string && data.publishedDate.size() >= 1 && data.publishedDate.size() <= 40
-        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 2000))
+        && (!('coverImage' in data) || (data.coverImage is string && (data.coverImage == '' || isSafeImageUri(data.coverImage))))
         && data.isPublished is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -205,7 +271,9 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'uid', 'fullName', 'email', 'phone', 'shippingAddress',
-          'city', 'postalCode', 'role', 'createdAt', 'updatedAt'
+          'city', 'postalCode', 'role',
+          'termsAccepted', 'termsAcceptedVersion', 'termsAcceptedAt',
+          'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
@@ -215,6 +283,9 @@ service cloud.firestore {
         && (!('city' in data) || (data.city is string && data.city.size() <= 100))
         && (!('postalCode' in data) || (data.postalCode is string && data.postalCode.size() <= 24))
         && data.role == 'customer'
+        && (!('termsAccepted' in data) || data.termsAccepted is bool)
+        && (!('termsAcceptedVersion' in data) || (data.termsAcceptedVersion is int && data.termsAcceptedVersion >= 1 && data.termsAcceptedVersion <= 10000))
+        && (!('termsAcceptedAt' in data) || data.termsAcceptedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -239,6 +310,13 @@ service cloud.firestore {
         && (!('orderNotes' in data) || (data.orderNotes is string && data.orderNotes.size() <= 400))
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
+        && data.items[0].keys().hasAll(['productId', 'title', 'quantity', 'unitPrice', 'image'])
+        && data.items[0].keys().hasOnly(['productId', 'title', 'quantity', 'unitPrice', 'image'])
+        && data.items[0].productId is string && data.items[0].productId.size() >= 1 && data.items[0].productId.size() <= 128
+        && data.items[0].title is string && data.items[0].title.size() >= 1 && data.items[0].title.size() <= 160
+        && data.items[0].quantity is int && data.items[0].quantity >= 1 && data.items[0].quantity <= 100
+        && data.items[0].unitPrice is number && data.items[0].unitPrice > 0 && data.items[0].unitPrice <= 100000
+        && data.items[0].image is string && data.items[0].image.size() <= 2000
         && data.subtotal is number && data.subtotal > 0 && data.subtotal <= 500000
         && data.status in ['confirmed', 'dispatched', 'delivered', 'cancelled']
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
@@ -250,6 +328,21 @@ service cloud.firestore {
         && data.keys().hasOnly(['email', 'role', 'createdAt'])
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
         && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll([
+          'contentType', 'dataBase64', 'fileName', 'byteSize', 'uploadedBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'contentType', 'dataBase64', 'fileName', 'byteSize', 'uploadedBy', 'createdAt'
+        ])
+        && data.contentType in ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']
+        && data.dataBase64 is string && data.dataBase64.size() >= 4 && data.dataBase64.size() <= 920000
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120
+        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 690000
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128
         && data.createdAt is timestamp;
     }
 
@@ -319,6 +412,7 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email
         && incoming().role == 'customer'
+        && (!('termsAcceptedAt' in incoming()) || (incoming().termsAccepted == true && incoming().termsAcceptedAt == request.time))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
@@ -330,9 +424,28 @@ service cloud.firestore {
         && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'phone', 'shippingAddress', 'city', 'postalCode', 'updatedAt'
-        ]);
+        && (
+          // Action 1: Profile update (admins always allowed; non-admins must not bypass existing rejected terms state)
+          (
+            (isAdmin() || !('termsAccepted' in existing()) || existing().termsAccepted == true)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'shippingAddress', 'city', 'postalCode', 'updatedAt'
+            ])
+          )
+          // Action 2: Owner records or updates Terms & Conditions acceptance
+          || (
+            request.auth.uid == userId
+            && incoming().termsAccepted == true
+            && incoming().termsAcceptedVersion is int
+            && incoming().termsAcceptedVersion >= 1
+            && incoming().termsAcceptedAt == request.time
+            && (!('termsAcceptedVersion' in existing()) || incoming().termsAcceptedVersion >= existing().termsAcceptedVersion)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'shippingAddress', 'city', 'postalCode',
+              'termsAccepted', 'termsAcceptedVersion', 'termsAcceptedAt', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isAdmin() && isValidId(userId);
     }
 
@@ -368,6 +481,18 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
       allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(mediaId)
+        && isValidMediaAsset(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(mediaId);
     }
   }
 }

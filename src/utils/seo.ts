@@ -1,5 +1,9 @@
 import { AUTHOR_BIOS } from '../data/catalogSeed';
 import { AppView, BookProduct, slugifyAuthorName } from '../types/store';
+import { sanitizeImageUrl } from './urlSanitizer';
+import { stripMarkdownSyntax } from '../components/MarkdownRenderer';
+
+export const SEO_TITLE_MAX_LENGTH = 50;
 
 const SITE_NAME = 'h1 Publishing';
 const DEFAULT_TITLE = 'h1 Publishing — Independent Literary Publishing House';
@@ -7,34 +11,315 @@ const DEFAULT_DESCRIPTION =
   'Independent literary publishing house at h1publishing.com presenting architectural monographs, botanical field editions, critical essays, and coastal fiction.';
 const DEFAULT_SOCIAL_IMAGE_PATH = '/src/assets/images/promo_autumn_press_1796549210498.jpg';
 
-function getSiteOrigin(): string {
-  const configured = (import.meta.env.VITE_CANONICAL_ORIGIN || '').trim().replace(/\/+$/, '');
-  if (configured && /^https?:\/\//i.test(configured)) {
-    return configured;
+export function trimSeoTitle(
+  rawTitle: string,
+  maxLength: number = SEO_TITLE_MAX_LENGTH
+): string {
+  const cleaned = (rawTitle || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (cleaned.length <= maxLength) return cleaned;
+  if (maxLength <= 1) return cleaned.slice(0, maxLength);
+
+  const sliceLimit = maxLength - 1;
+  const candidate = cleaned.slice(0, sliceLimit);
+  const lastSpace = candidate.lastIndexOf(' ');
+  const trimmed =
+    lastSpace >= Math.floor(sliceLimit * 0.55)
+      ? candidate.slice(0, lastSpace).trimEnd()
+      : candidate.trimEnd();
+  return `${trimmed}…`;
+}
+
+function readConfiguredOrigin(): string {
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })
+      .env;
+    const fromVite = metaEnv?.VITE_CANONICAL_ORIGIN;
+    const fromNode =
+      typeof process !== 'undefined' && process.env
+        ? process.env.VITE_CANONICAL_ORIGIN || process.env.APP_URL
+        : undefined;
+    const configured = (fromVite || fromNode || '').trim().replace(/\/+$/, '');
+    if (configured && /^https?:\/\//i.test(configured)) {
+      return new URL(configured).origin;
+    }
+  } catch {
+    // Fallback to runtime origin
   }
+  return '';
+}
+
+function getSiteOrigin(explicitOrigin?: string): string {
+  const configured = readConfiguredOrigin();
+  if (configured) return configured;
+
+  if (explicitOrigin && /^https?:\/\//i.test(explicitOrigin)) {
+    try {
+      return new URL(explicitOrigin).origin;
+    } catch {
+      // Fallback below
+    }
+  }
+
   if (typeof window !== 'undefined') {
     return window.location.origin;
   }
   return '';
 }
 
-function toAbsoluteUrl(urlOrPath?: string): string {
-  const origin = getSiteOrigin();
-  if (!urlOrPath || urlOrPath.startsWith('plate://')) {
+function toAbsoluteUrl(urlOrPath?: string, explicitOrigin?: string): string {
+  const origin = getSiteOrigin(explicitOrigin);
+  const safeUrl = sanitizeImageUrl(urlOrPath);
+  if (!safeUrl || safeUrl.startsWith('plate://')) {
     return `${origin}${DEFAULT_SOCIAL_IMAGE_PATH}`;
   }
-  if (/^https?:\/\//i.test(urlOrPath)) {
-    return urlOrPath;
+  if (/^https?:\/\//i.test(safeUrl)) {
+    return safeUrl;
   }
-  if (urlOrPath.startsWith('/')) {
-    return `${origin}${urlOrPath}`;
+  if (safeUrl.startsWith('/')) {
+    return `${origin}${safeUrl}`;
   }
-  return `${origin}/${urlOrPath}`;
+  return `${origin}${DEFAULT_SOCIAL_IMAGE_PATH}`;
 }
 
 function normalizeDescription(text?: string, fallback: string = DEFAULT_DESCRIPTION): string {
-  const cleaned = (text || '').replace(/\s+/g, ' ').trim();
+  const cleaned = stripMarkdownSyntax(text || '');
   return cleaned || fallback;
+}
+
+export interface SeoParams {
+  view: AppView;
+  selectedBook: BookProduct | null;
+  selectedAuthorSlug: string | null;
+  books: BookProduct[];
+  pathname?: string;
+  origin?: string;
+}
+
+export interface ComputedSeo {
+  title: string;
+  description: string;
+  canonicalUrl: string;
+  ogType: 'website' | 'book';
+  ogSiteName: string;
+  ogUrl: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImage: string;
+  bookAuthor?: string;
+  bookIsbn?: string;
+  bookReleaseDate?: string;
+  jsonLd: Record<string, unknown>;
+}
+
+export function buildRouteSeo({
+  view,
+  selectedBook,
+  selectedAuthorSlug,
+  books,
+  pathname,
+  origin,
+}: SeoParams): ComputedSeo {
+  const siteOrigin = getSiteOrigin(origin);
+  const rawPathname =
+    pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const pathOnly = rawPathname.split(/[?#]/)[0] || '/';
+  const normalizedPath = pathOnly.replace(/\/+$/, '') || '/';
+  const canonicalPath = normalizedPath === '/index.html' ? '/' : normalizedPath;
+  const canonicalUrl = `${siteOrigin}${canonicalPath}`;
+
+  if (view === 'product' && selectedBook) {
+    const fullBookTitle = selectedBook.title.trim() || DEFAULT_TITLE;
+    const seoBookTitle = trimSeoTitle(fullBookTitle, SEO_TITLE_MAX_LENGTH);
+    const bookDescription = normalizeDescription(
+      selectedBook.heroSubtitle?.trim() || selectedBook.description
+    );
+    const primaryCover =
+      selectedBook.images.find((img) => Boolean(img) && !img.startsWith('plate://')) ||
+      DEFAULT_SOCIAL_IMAGE_PATH;
+    const imageUrl = toAbsoluteUrl(primaryCover, origin);
+    const pubYear = selectedBook.publicationYear || 2026;
+    const authorName = selectedBook.author?.trim() || 'h1 Editorial';
+    const publisherName = selectedBook.publisher?.trim() || SITE_NAME;
+
+    const jsonLd: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Book',
+      name: fullBookTitle,
+      description: bookDescription,
+      url: canonicalUrl,
+      image: imageUrl,
+      genre: selectedBook.category,
+      datePublished: String(pubYear),
+      author: {
+        '@type': 'Person',
+        name: authorName,
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: publisherName,
+      },
+    };
+
+    if (selectedBook.isbn?.trim()) {
+      jsonLd.isbn = selectedBook.isbn.trim();
+    }
+    if (selectedBook.pages) {
+      jsonLd.numberOfPages = selectedBook.pages;
+    }
+    if (selectedBook.format) {
+      const lowerFmt = selectedBook.format.toLowerCase();
+      if (
+        lowerFmt.includes('hardcover') ||
+        lowerFmt.includes('linen') ||
+        lowerFmt.includes('buckram') ||
+        lowerFmt.includes('cloth')
+      ) {
+        jsonLd.bookFormat = 'https://schema.org/Hardcover';
+      } else if (lowerFmt.includes('paperback')) {
+        jsonLd.bookFormat = 'https://schema.org/Paperback';
+      }
+    }
+
+    return {
+      title: seoBookTitle,
+      description: bookDescription,
+      canonicalUrl,
+      ogType: 'book',
+      ogSiteName: SITE_NAME,
+      ogUrl: canonicalUrl,
+      ogTitle: seoBookTitle,
+      ogDescription: bookDescription,
+      ogImage: imageUrl,
+      bookAuthor: authorName,
+      bookIsbn: selectedBook.isbn?.trim() || undefined,
+      bookReleaseDate: String(pubYear),
+      jsonLd,
+    };
+  }
+
+  let pageTitle = DEFAULT_TITLE;
+  let pageDescription = DEFAULT_DESCRIPTION;
+
+  if (view === 'books') {
+    pageTitle = 'Publications Archive — h1 Publishing';
+    pageDescription =
+      'Browse the complete alphabetical archive of architectural monographs, botanical field editions, critical essays, and fiction from h1 Publishing.';
+  } else if ((view === 'author' || view === 'contact') && selectedAuthorSlug) {
+    const matchedBook = books.find(
+      (b) => slugifyAuthorName(b.author?.trim() || 'h1 Editorial') === selectedAuthorSlug
+    );
+    const authorName = matchedBook?.author?.trim() || 'h1 Editorial';
+    const bioMeta = AUTHOR_BIOS[authorName];
+    pageTitle = `${authorName} — Author Profile | h1 Publishing`;
+    pageDescription = bioMeta
+      ? normalizeDescription(bioMeta.bio)
+      : `Explore published monographs and author profile for ${authorName} at h1 Publishing.`;
+  } else if (view === 'contact' || view === 'authors') {
+    pageTitle = 'Contact & Authors — h1 Publishing';
+    pageDescription =
+      'Connect with h1 Publishing and meet the architects, botanists, essayists, and novelists behind our editions.';
+  } else if (view === 'news') {
+    pageTitle = 'Press News & Releases — h1 Publishing';
+    pageDescription =
+      'New book releases, archival printing dispatches, and publishing announcements from h1 Publishing.';
+  } else if (view === 'about') {
+    pageTitle = 'About h1 Publishing — Independent Literary Press';
+    pageDescription =
+      'Discover h1 Publishing, our Smyth-sewn archival binding standards, editorial contact details, and archival colophon.';
+  } else if (view === 'terms') {
+    pageTitle = 'Terms & Conditions — h1 Publishing';
+    pageDescription =
+      'Terms and conditions governing use of h1 Publishing digital editions, reader accounts, and editorial content.';
+  } else if (view === 'account') {
+    pageTitle = 'Account — h1 Publishing';
+    pageDescription = 'Sign in to manage your h1 Publishing reader profile.';
+  } else if (view === 'admin') {
+    pageTitle = 'Editorial Admin — h1 Publishing';
+    pageDescription =
+      'Manage publications, home carousel selection, release news, and settings for h1 Publishing.';
+  } else if (view === 'product' && !selectedBook) {
+    pageTitle = 'Publication Not Found — h1 Publishing';
+    pageDescription = 'Explore our catalog of independent literary editions at h1 Publishing.';
+  }
+
+  const defaultImageUrl = toAbsoluteUrl(DEFAULT_SOCIAL_IMAGE_PATH, origin);
+
+  return {
+    title: pageTitle,
+    description: pageDescription,
+    canonicalUrl,
+    ogType: 'website',
+    ogSiteName: SITE_NAME,
+    ogUrl: canonicalUrl,
+    ogTitle: pageTitle,
+    ogDescription: pageDescription,
+    ogImage: defaultImageUrl,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: SITE_NAME,
+      url: siteOrigin,
+      description: DEFAULT_DESCRIPTION,
+    },
+  };
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function serializeSafeJsonForHtml(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export function renderSeoHeadTags(seo: ComputedSeo): string {
+  const tags: string[] = [
+    `<title>${escapeHtmlText(seo.title)}</title>`,
+    `<meta name="description" content="${escapeHtmlAttr(seo.description)}" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(seo.ogTitle)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(seo.ogDescription)}" />`,
+    `<meta property="og:type" content="${escapeHtmlAttr(seo.ogType)}" />`,
+    `<meta property="og:site_name" content="${escapeHtmlAttr(seo.ogSiteName)}" />`,
+    `<meta property="og:url" content="${escapeHtmlAttr(seo.ogUrl)}" />`,
+    `<meta property="og:image" content="${escapeHtmlAttr(seo.ogImage)}" />`,
+  ];
+
+  if (seo.bookAuthor) {
+    tags.push(`<meta property="book:author" content="${escapeHtmlAttr(seo.bookAuthor)}" />`);
+  }
+  if (seo.bookIsbn) {
+    tags.push(`<meta property="book:isbn" content="${escapeHtmlAttr(seo.bookIsbn)}" />`);
+  }
+  if (seo.bookReleaseDate) {
+    tags.push(
+      `<meta property="book:release_date" content="${escapeHtmlAttr(seo.bookReleaseDate)}" />`
+    );
+  }
+
+  tags.push(
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(seo.ogTitle)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(seo.ogDescription)}" />`,
+    `<meta name="twitter:image" content="${escapeHtmlAttr(seo.ogImage)}" />`,
+    `<link rel="canonical" href="${escapeHtmlAttr(seo.canonicalUrl)}" />`,
+    `<script id="h1-seo-jsonld" type="application/ld+json">${serializeSafeJsonForHtml(seo.jsonLd)}</script>`
+  );
+
+  return tags.join('\n    ');
 }
 
 function upsertMetaTag(
@@ -85,166 +370,29 @@ function upsertJsonLd(data: Record<string, unknown>) {
   script.textContent = JSON.stringify(data);
 }
 
-export interface SeoParams {
-  view: AppView;
-  selectedBook: BookProduct | null;
-  selectedAuthorSlug: string | null;
-  books: BookProduct[];
-}
-
-export function applyRouteSeo({
-  view,
-  selectedBook,
-  selectedAuthorSlug,
-  books,
-}: SeoParams): void {
+export function applyRouteSeo(params: SeoParams): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-  const siteOrigin = getSiteOrigin();
-  const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/';
-  const canonicalPath = normalizedPath === '/index.html' ? '/' : normalizedPath;
-  const canonicalUrl = `${siteOrigin}${canonicalPath}`;
+  const seo = buildRouteSeo(params);
+  document.title = seo.title;
 
-  if (view === 'product' && selectedBook) {
-    const bookTitle = selectedBook.title.trim() || DEFAULT_TITLE;
-    const bookDescription = normalizeDescription(selectedBook.description);
-    const primaryCover =
-      selectedBook.images.find((img) => Boolean(img) && !img.startsWith('plate://')) ||
-      DEFAULT_SOCIAL_IMAGE_PATH;
-    const imageUrl = toAbsoluteUrl(primaryCover);
-    const pubYear = selectedBook.publicationYear || 2026;
-    const authorName = selectedBook.author?.trim() || 'h1 Editorial';
-    const publisherName = selectedBook.publisher?.trim() || SITE_NAME;
+  upsertMetaTag('name', 'description', seo.description);
+  upsertMetaTag('property', 'og:type', seo.ogType);
+  upsertMetaTag('property', 'og:site_name', seo.ogSiteName);
+  upsertMetaTag('property', 'og:url', seo.ogUrl);
+  upsertMetaTag('property', 'og:title', seo.ogTitle);
+  upsertMetaTag('property', 'og:description', seo.ogDescription);
+  upsertMetaTag('property', 'og:image', seo.ogImage);
 
-    document.title = bookTitle;
-
-    upsertMetaTag('name', 'description', bookDescription);
-    upsertMetaTag('property', 'og:type', 'book');
-    upsertMetaTag('property', 'og:site_name', SITE_NAME);
-    upsertMetaTag('property', 'og:url', canonicalUrl);
-    upsertMetaTag('property', 'og:title', bookTitle);
-    upsertMetaTag('property', 'og:description', bookDescription);
-    upsertMetaTag('property', 'og:image', imageUrl);
-
-    upsertMetaTag('property', 'book:author', authorName);
-    upsertMetaTag('property', 'book:isbn', selectedBook.isbn?.trim() || undefined);
-    upsertMetaTag('property', 'book:release_date', String(pubYear));
-
-    upsertMetaTag('name', 'twitter:card', 'summary_large_image');
-    upsertMetaTag('name', 'twitter:title', bookTitle);
-    upsertMetaTag('name', 'twitter:description', bookDescription);
-    upsertMetaTag('name', 'twitter:image', imageUrl);
-
-    upsertCanonicalLink(canonicalUrl);
-
-    const jsonLd: Record<string, unknown> = {
-      '@context': 'https://schema.org',
-      '@type': 'Book',
-      name: bookTitle,
-      description: bookDescription,
-      url: canonicalUrl,
-      image: imageUrl,
-      genre: selectedBook.category,
-      datePublished: String(pubYear),
-      author: {
-        '@type': 'Person',
-        name: authorName,
-      },
-      publisher: {
-        '@type': 'Organization',
-        name: publisherName,
-      },
-    };
-
-    if (selectedBook.isbn?.trim()) {
-      jsonLd.isbn = selectedBook.isbn.trim();
-    }
-    if (selectedBook.pages) {
-      jsonLd.numberOfPages = selectedBook.pages;
-    }
-    if (selectedBook.format) {
-      const lowerFmt = selectedBook.format.toLowerCase();
-      if (
-        lowerFmt.includes('hardcover') ||
-        lowerFmt.includes('linen') ||
-        lowerFmt.includes('buckram') ||
-        lowerFmt.includes('cloth')
-      ) {
-        jsonLd.bookFormat = 'https://schema.org/Hardcover';
-      } else if (lowerFmt.includes('paperback')) {
-        jsonLd.bookFormat = 'https://schema.org/Paperback';
-      }
-    }
-
-    upsertJsonLd(jsonLd);
-    return;
-  }
-
-  // Clear book-specific OpenGraph tags when navigating away from book pages
-  upsertMetaTag('property', 'book:author', undefined);
-  upsertMetaTag('property', 'book:isbn', undefined);
-  upsertMetaTag('property', 'book:release_date', undefined);
-
-  let pageTitle = DEFAULT_TITLE;
-  let pageDescription = DEFAULT_DESCRIPTION;
-
-  if (view === 'books') {
-    pageTitle = 'Publications Archive — h1 Publishing';
-    pageDescription =
-      'Browse the complete alphabetical archive of architectural monographs, botanical field editions, critical essays, and fiction from h1 Publishing.';
-  } else if ((view === 'author' || view === 'contact') && selectedAuthorSlug) {
-    const matchedBook = books.find(
-      (b) => slugifyAuthorName(b.author?.trim() || 'h1 Editorial') === selectedAuthorSlug
-    );
-    const authorName = matchedBook?.author?.trim() || 'h1 Editorial';
-    const bioMeta = AUTHOR_BIOS[authorName];
-    pageTitle = `${authorName} — Author Profile | h1 Publishing`;
-    pageDescription = bioMeta
-      ? normalizeDescription(bioMeta.bio)
-      : `Explore published monographs and author profile for ${authorName} at h1 Publishing.`;
-  } else if (view === 'contact' || view === 'authors') {
-    pageTitle = 'Contact & Authors — h1 Publishing';
-    pageDescription =
-      'Connect with h1 Publishing and meet the architects, botanists, essayists, and novelists behind our editions.';
-  } else if (view === 'news') {
-    pageTitle = 'Press News & Releases — h1 Publishing';
-    pageDescription =
-      'New book releases, archival printing dispatches, and publishing announcements from h1 Publishing.';
-  } else if (view === 'about') {
-    pageTitle = 'About h1 Publishing — Independent Literary Press';
-    pageDescription =
-      'Discover h1 Publishing, our Smyth-sewn archival binding standards, editorial contact details, and archival colophon.';
-  } else if (view === 'account') {
-    pageTitle = 'Account — h1 Publishing';
-    pageDescription = 'Sign in to manage your h1 Publishing reader profile.';
-  } else if (view === 'admin') {
-    pageTitle = 'Editorial Admin — h1 Publishing';
-    pageDescription = 'Manage publications, home carousel selection, release news, and settings for h1 Publishing.';
-  }
-
-  const defaultImageUrl = toAbsoluteUrl(DEFAULT_SOCIAL_IMAGE_PATH);
-
-  document.title = pageTitle;
-  upsertMetaTag('name', 'description', pageDescription);
-  upsertMetaTag('property', 'og:type', 'website');
-  upsertMetaTag('property', 'og:site_name', SITE_NAME);
-  upsertMetaTag('property', 'og:url', canonicalUrl);
-  upsertMetaTag('property', 'og:title', pageTitle);
-  upsertMetaTag('property', 'og:description', pageDescription);
-  upsertMetaTag('property', 'og:image', defaultImageUrl);
+  upsertMetaTag('property', 'book:author', seo.bookAuthor);
+  upsertMetaTag('property', 'book:isbn', seo.bookIsbn);
+  upsertMetaTag('property', 'book:release_date', seo.bookReleaseDate);
 
   upsertMetaTag('name', 'twitter:card', 'summary_large_image');
-  upsertMetaTag('name', 'twitter:title', pageTitle);
-  upsertMetaTag('name', 'twitter:description', pageDescription);
-  upsertMetaTag('name', 'twitter:image', defaultImageUrl);
+  upsertMetaTag('name', 'twitter:title', seo.ogTitle);
+  upsertMetaTag('name', 'twitter:description', seo.ogDescription);
+  upsertMetaTag('name', 'twitter:image', seo.ogImage);
 
-  upsertCanonicalLink(canonicalUrl);
-
-  upsertJsonLd({
-    '@context': 'https://schema.org',
-    '@type': 'Organization',
-    name: SITE_NAME,
-    url: siteOrigin,
-    description: DEFAULT_DESCRIPTION,
-  });
+  upsertCanonicalLink(seo.canonicalUrl);
+  upsertJsonLd(seo.jsonLd);
 }

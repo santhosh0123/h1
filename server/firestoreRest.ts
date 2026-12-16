@@ -1,0 +1,308 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DEFAULT_STOREFRONT_SETTINGS } from '../src/data/defaults';
+import {
+  mapNewsDoc,
+  mapProductDoc,
+  mapStorefrontSettingsData,
+} from '../src/data/mappers';
+import type {
+  BookProduct,
+  InitialStorefrontData,
+  NewsPost,
+  StorefrontSettings,
+} from '../src/types/store';
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  apiKey?: string;
+  firestoreDatabaseId?: string;
+}
+
+interface FirestoreValue {
+  nullValue?: null;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+  stringValue?: string;
+  arrayValue?: { values?: FirestoreValue[] };
+  mapValue?: { fields?: Record<string, FirestoreValue> };
+}
+
+interface FirestoreDocument {
+  name?: string;
+  fields?: Record<string, FirestoreValue>;
+}
+
+function readFirebaseConfig(): FirebaseAppletConfig | null {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return null;
+    const raw = fs.readFileSync(configPath, 'utf-8');
+    const parsed = JSON.parse(raw) as FirebaseAppletConfig;
+    if (
+      !parsed.projectId ||
+      parsed.projectId === 'remixed-project-id' ||
+      parsed.firestoreDatabaseId === 'remixed-firestore-database-id'
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function decodeFirestoreValue(value: FirestoreValue | undefined): unknown {
+  if (!value || typeof value !== 'object') return undefined;
+  if ('nullValue' in value) return null;
+  if ('booleanValue' in value) return Boolean(value.booleanValue);
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return Number(value.doubleValue);
+  if ('timestampValue' in value) return value.timestampValue;
+  if ('stringValue' in value) return value.stringValue;
+  if ('arrayValue' in value) {
+    const arr = value.arrayValue?.values ?? [];
+    return arr.map((item) => decodeFirestoreValue(item));
+  }
+  if ('mapValue' in value) {
+    return decodeFirestoreFields(value.mapValue?.fields);
+  }
+  return undefined;
+}
+
+function decodeFirestoreFields(
+  fields: Record<string, FirestoreValue> | undefined
+): Record<string, unknown> {
+  if (!fields) return {};
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(fields)) {
+    const decoded = decodeFirestoreValue(val);
+    if (decoded !== undefined) {
+      result[key] = decoded;
+    }
+  }
+  return result;
+}
+
+function extractDocId(name: string | undefined): string {
+  if (!name) return '';
+  const parts = name.split('/');
+  return parts[parts.length - 1] || '';
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 3500
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPublicSettingsRest(
+  baseUrl: string,
+  apiKeyQuery: string
+): Promise<{ settings: StorefrontSettings; loaded: boolean }> {
+  try {
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/documents/settings/storefront${apiKeyQuery}`,
+      { method: 'GET' }
+    );
+    if (!res.ok) {
+      return { settings: DEFAULT_STOREFRONT_SETTINGS, loaded: res.status === 404 };
+    }
+    const doc = (await res.json()) as FirestoreDocument;
+    if (!doc.fields) {
+      return { settings: DEFAULT_STOREFRONT_SETTINGS, loaded: true };
+    }
+    return {
+      settings: mapStorefrontSettingsData(decodeFirestoreFields(doc.fields)),
+      loaded: true,
+    };
+  } catch {
+    return { settings: DEFAULT_STOREFRONT_SETTINGS, loaded: false };
+  }
+}
+
+async function fetchPublicProductsRest(
+  baseUrl: string,
+  apiKeyQuery: string
+): Promise<BookProduct[]> {
+  try {
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/documents:runQuery${apiKeyQuery}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'products' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isActive' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            limit: 50,
+          },
+        }),
+      }
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter((row) => Boolean(row.document?.fields))
+      .map((row) => {
+        const doc = row.document!;
+        return mapProductDoc(extractDocId(doc.name), decodeFirestoreFields(doc.fields));
+      });
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPublicNewsRest(
+  baseUrl: string,
+  apiKeyQuery: string
+): Promise<NewsPost[]> {
+  try {
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/documents:runQuery${apiKeyQuery}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'news' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isPublished' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            limit: 30,
+          },
+        }),
+      }
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter((row) => Boolean(row.document?.fields))
+      .map((row) => {
+        const doc = row.document!;
+        return mapNewsDoc(extractDocId(doc.name), decodeFirestoreFields(doc.fields));
+      })
+      .sort((a, b) => b.publishedDate.localeCompare(a.publishedDate));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchSsrStorefrontData(): Promise<InitialStorefrontData> {
+  const ssrYear = new Date().getFullYear();
+  const config = readFirebaseConfig();
+  if (!config) {
+    return {
+      products: [],
+      hasCloudProducts: false,
+      news: [],
+      hasCloudNews: false,
+      settings: DEFAULT_STOREFRONT_SETTINGS,
+      settingsLoaded: true,
+      ssrYear,
+    };
+  }
+
+  const databaseId = config.firestoreDatabaseId || '(default)';
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    config.projectId
+  )}/databases/${encodeURIComponent(databaseId)}`;
+  const apiKeyQuery = config.apiKey
+    ? `?key=${encodeURIComponent(config.apiKey)}`
+    : '';
+
+  const [settingsResult, products, news] = await Promise.all([
+    fetchPublicSettingsRest(baseUrl, apiKeyQuery),
+    fetchPublicProductsRest(baseUrl, apiKeyQuery),
+    fetchPublicNewsRest(baseUrl, apiKeyQuery),
+  ]);
+
+  return {
+    products,
+    hasCloudProducts: products.length > 0,
+    news,
+    hasCloudNews: news.length > 0,
+    settings: settingsResult.settings,
+    settingsLoaded: settingsResult.loaded,
+    ssrYear,
+  };
+}
+
+const ALLOWED_MEDIA_CONTENT_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+]);
+
+export interface StoredMediaAsset {
+  contentType: string;
+  buffer: Buffer;
+}
+
+export async function fetchMediaAssetRest(
+  mediaId: string
+): Promise<StoredMediaAsset | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
+    return null;
+  }
+
+  const config = readFirebaseConfig();
+  if (!config) return null;
+
+  const databaseId = config.firestoreDatabaseId || '(default)';
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    config.projectId
+  )}/databases/${encodeURIComponent(databaseId)}`;
+  const apiKeyQuery = config.apiKey
+    ? `?key=${encodeURIComponent(config.apiKey)}`
+    : '';
+
+  try {
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/documents/media/${encodeURIComponent(mediaId)}${apiKeyQuery}`,
+      { method: 'GET' },
+      6000
+    );
+    if (!res.ok) return null;
+
+    const doc = (await res.json()) as FirestoreDocument;
+    if (!doc.fields) return null;
+    const data = decodeFirestoreFields(doc.fields);
+    const contentType =
+      typeof data.contentType === 'string' ? data.contentType.toLowerCase() : '';
+    const dataBase64 = typeof data.dataBase64 === 'string' ? data.dataBase64 : '';
+    if (!ALLOWED_MEDIA_CONTENT_TYPES.has(contentType) || !dataBase64) {
+      return null;
+    }
+    const buffer = Buffer.from(dataBase64, 'base64');
+    if (buffer.length === 0) return null;
+
+    return { contentType, buffer };
+  } catch {
+    return null;
+  }
+}
