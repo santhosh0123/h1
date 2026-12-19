@@ -506,27 +506,44 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
   const handleSelectBook = (
     book: BookProduct,
     scrollToDetails = false,
-    sourceSurface?: string
+    sourceSurface?: string,
+    event?: React.MouseEvent<HTMLElement>
   ) => {
-    trackBookSelect({
-      book,
-      currentView: view,
-      sourceSurface,
-    });
     const slug = getBookSlug(book);
+    const targetUrl = scrollToDetails ? `/books/${slug}#book-details` : `/books/${slug}`;
+    const isModifiedClick = Boolean(
+      event &&
+        (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+    );
+
+    if (isModifiedClick) {
+      trackBookSelect({
+        book,
+        currentView: view,
+        sourceSurface,
+      });
+      return;
+    }
+
+    if (event) {
+      event.preventDefault();
+    }
+
+    if (typeof window !== 'undefined') {
+      trackBookSelect({
+        book,
+        currentView: view,
+        sourceSurface,
+        onComplete: () => {
+          window.location.assign(targetUrl);
+        },
+      });
+      return;
+    }
+
     setSelectedBookSlug(slug);
     setView('product');
     pushAppUrl(`/books/${slug}`);
-    if (scrollToDetails) {
-      window.setTimeout(() => {
-        const el = document.getElementById('book-details');
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }, 120);
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
   };
 
   const handleMeetAuthor = (book: BookProduct) => {
@@ -631,7 +648,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
                   onSelectShowcaseIndex={setHomeShowcaseIndex}
                   primaryActionMode="open-book"
                   variant="carousel"
-                  onExploreBook={(book) => handleSelectBook(book, false, 'hero_carousel')}
+                  onExploreBook={(book, e) => handleSelectBook(book, false, 'hero_carousel', e)}
                   onMeetAuthor={handleMeetAuthor}
                   onMorePublications={() => handleNavigate('books')}
                 />
@@ -712,7 +729,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
                     key={catName}
                     category={catName}
                     books={catBooks}
-                    onSelectBook={(book) => handleSelectBook(book, false, 'category_carousel')}
+                    onSelectBook={(book, e) => handleSelectBook(book, false, 'category_carousel', e)}
                   />
                 ))
               )}
@@ -772,7 +789,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
             <BooksIndexPage
               books={activeStorefrontBooks}
               loading={catalogLoading}
-              onSelectBook={(book) => handleSelectBook(book, false, 'books_index')}
+              onSelectBook={(book, e) => handleSelectBook(book, false, 'books_index', e)}
             />
           </div>
         )}
@@ -785,7 +802,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
               storefrontSettings={storefrontSettings}
               onSelectAuthor={handleSelectAuthorName}
               onBackToAuthors={() => handleNavigate('contact')}
-              onSelectBook={(book) => handleSelectBook(book, false, 'author_profile')}
+              onSelectBook={(book, e) => handleSelectBook(book, false, 'author_profile', e)}
               onNavigate={handleNavigate}
             />
           </div>
@@ -833,7 +850,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
               storefrontSettings={storefrontSettings}
               onMorePublications={() => handleNavigate('books')}
               onMeetAuthor={handleMeetAuthor}
-              onSelectBook={(book) => handleSelectBook(book, false, 'related_books')}
+              onSelectBook={(book, e) => handleSelectBook(book, false, 'related_books', e)}
             />
           </div>
         )}

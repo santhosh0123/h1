@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, Compass, ExternalLink, Layers, ShieldCheck, Shopp
 import {
   BookProduct,
   DEFAULT_PRODUCTION_SPECS,
+  getBookSlug,
   StorefrontSettings,
 } from '../types/store';
 import { resolveBookBuyLinks } from '../utils/buyingLinks';
@@ -16,7 +17,7 @@ interface ProductPageProps {
   storefrontSettings?: StorefrontSettings;
   onMorePublications: () => void;
   onMeetAuthor: (product: BookProduct) => void;
-  onSelectBook: (product: BookProduct) => void;
+  onSelectBook: (product: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
 }
 
 const SPEC_ICONS = [BookOpen, Layers, ShieldCheck, Compass];
@@ -242,11 +243,11 @@ export const ProductPage: React.FC<ProductPageProps> = ({
 
             <div className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-proximity md:snap-mandatory overscroll-x-contain touch-pan-x sm:grid sm:grid-cols-3 sm:gap-6">
               {relatedBooks.slice(0, 3).map((item) => (
-                <button
+                <a
                   key={item.id}
-                  type="button"
-                  onClick={() => onSelectBook(item)}
-                  className="snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
+                  href={`/books/${getBookSlug(item)}`}
+                  onClick={(e) => onSelectBook(item, e)}
+                  className="snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl block"
                 >
                   <div className="aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-200 group-hover:-translate-y-0.5">
                     <BookImage
@@ -264,7 +265,7 @@ export const ProductPage: React.FC<ProductPageProps> = ({
                     </h3>
                     <ArrowRight className="w-3.5 h-3.5 text-[#736E65] shrink-0 transition-transform group-hover:translate-x-0.5" />
                   </div>
-                </button>
+                </a>
               ))}
             </div>
           </section>

@@ -1,12 +1,12 @@
 import React, { useRef } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
-import { BookProduct } from '../types/store';
+import { BookProduct, getBookSlug } from '../types/store';
 import { BookImage } from './BookImage';
 
 interface CategoryCarouselProps {
   category: string;
   books: BookProduct[];
-  onSelectBook: (book: BookProduct) => void;
+  onSelectBook: (book: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
 }
 
 export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
@@ -88,9 +88,9 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
             key={book.id}
             className="snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-[31%] lg:w-[23.5%] flex flex-col justify-between group"
           >
-            <button
-              type="button"
-              onClick={() => onSelectBook(book)}
+            <a
+              href={`/books/${getBookSlug(book)}`}
+              onClick={(e) => onSelectBook(book, e)}
               className="w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
             >
               <div className="w-full">
@@ -121,7 +121,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </span>
               </div>
-            </button>
+            </a>
           </article>
         ))}
       </div>

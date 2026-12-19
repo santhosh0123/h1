@@ -78,6 +78,10 @@ export function mapProductDoc(id: string, data: Record<string, unknown>): BookPr
     images: Array.isArray(data.images) ? data.images.map(String) : [],
     isActive: Boolean(data.isActive),
     author: typeof data.author === 'string' ? data.author : undefined,
+    language:
+      typeof data.language === 'string' && data.language.trim()
+        ? data.language.trim()
+        : undefined,
     isbn: typeof data.isbn === 'string' ? data.isbn : undefined,
     format: typeof data.format === 'string' ? data.format : undefined,
     pages: typeof data.pages === 'number' ? data.pages : undefined,

@@ -11,6 +11,7 @@ import {
   AppView,
   AuthorProfile,
   BookProduct,
+  getBookSlug,
   slugifyAuthorName,
   StorefrontSettings,
 } from '../types/store';
@@ -25,7 +26,7 @@ interface AuthorsPageProps {
   storefrontSettings?: StorefrontSettings;
   onSelectAuthor: (authorName: string) => void;
   onBackToAuthors: () => void;
-  onSelectBook: (book: BookProduct) => void;
+  onSelectBook: (book: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
   onNavigate?: (view: AppView) => void;
 }
 
@@ -135,10 +136,10 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
           {/* Author's Lead Cover Plate */}
           <div className="lg:col-span-5">
             {activeAuthor.books[0] && (
-              <button
-                type="button"
-                onClick={() => onSelectBook(activeAuthor.books[0])}
-                className="w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
+              <a
+                href={`/books/${getBookSlug(activeAuthor.books[0])}`}
+                onClick={(e) => onSelectBook(activeAuthor.books[0], e)}
+                className="block w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
               >
                 <div className="aspect-[3/4] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-300 group-hover:-translate-y-0.5">
                   <BookImage
@@ -150,7 +151,7 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
                 <p className="text-xs font-serif italic text-[#6B665D]">
                   Featured Cover — {activeAuthor.books[0].title} ({activeAuthor.books[0].publicationYear || 2026})
                 </p>
-              </button>
+              </a>
             )}
           </div>
         </section>
@@ -169,9 +170,9 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
             {activeAuthor.books.map((book) => (
               <article key={book.id} className="group">
-                <button
-                  type="button"
-                  onClick={() => onSelectBook(book)}
+                <a
+                  href={`/books/${getBookSlug(book)}`}
+                  onClick={(e) => onSelectBook(book, e)}
                   className="w-full text-left flex flex-col justify-between h-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
                 >
                   <div>
@@ -202,7 +203,7 @@ export const AuthorsPage: React.FC<AuthorsPageProps> = ({
                       <ArrowRight className="w-3.5 h-3.5" />
                     </span>
                   </div>
-                </button>
+                </a>
               </article>
             ))}
           </div>

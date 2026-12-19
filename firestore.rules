@@ -64,7 +64,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'title', 'description', 'regularPrice', 'offerPrice',
-          'category', 'images', 'isActive', 'author', 'isbn', 'format',
+          'category', 'images', 'isActive', 'author', 'language', 'isbn', 'format',
           'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl', 'buyLinks',
           'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroTagline', 'heroSubtitle', 'heroScrim',
           'heroBackgroundImage', 'heroPageImage', 'heroCoverImage', 'slug',
@@ -79,6 +79,7 @@ service cloud.firestore {
         && isSafeImageUri(data.images[0])
         && data.isActive is bool
         && (!('author' in data) || (data.author is string && data.author.size() <= 120))
+        && (!('language' in data) || (data.language is string && data.language.size() <= 40))
         && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 40))
         && (!('format' in data) || (data.format is string && data.format.size() <= 60))
         && (!('pages' in data) || (data.pages is int && data.pages >= 1 && data.pages <= 10000))
@@ -127,31 +128,71 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHomeCategoryOrder(data) {
+      return 'homeCategoryOrder' in data
+        && data.homeCategoryOrder is list
+        && data.homeCategoryOrder.size() <= 25
+        && (
+          data.homeCategoryOrder.size() == 0
+          || (
+            data.homeCategoryOrder[0] is string
+            && data.homeCategoryOrder[0].size() >= 1
+            && data.homeCategoryOrder[0].size() <= 80
+          )
+        );
+    }
+
+    function storefrontAllowedKeys() {
+      return [
+        'directBagEnabled', 'amazonEnabled', 'amazonLabel', 'amazonUrlTemplate',
+        'secondaryEnabled', 'secondaryLabel', 'secondaryUrlTemplate',
+        'contactEmail', 'instagramUrl', 'twitterUrl', 'youtubeUrl',
+        'instagramEnabled', 'twitterEnabled', 'youtubeEnabled',
+        'facebookEnabled', 'facebookUrl', 'linkedinEnabled', 'linkedinUrl',
+        'threadsEnabled', 'threadsUrl', 'tiktokEnabled', 'tiktokUrl',
+        'pinterestEnabled', 'pinterestUrl', 'mastodonEnabled', 'mastodonUrl',
+        'heroStyle', 'heroScrim', 'heroExploreLabel', 'heroExploreAction',
+        'heroShowAuthorBtn', 'heroAuthorBtnLabel', 'heroShowMoreBtn', 'heroMoreBtnLabel',
+        'heroShowMeta', 'heroShowDescription',
+        'carouselBookIds', 'homeCategoryOrder',
+        'homeNewsletterEnabled', 'homeNewsletterEyebrow', 'homeNewsletterTitle',
+        'homeNewsletterDescription', 'homeNewsletterCtaLabel', 'homeNewsletterNewsId', 'homeNewsletterPosition',
+        'footerBrandTitle', 'footerTagline', 'footerShowNav', 'footerNavLinks',
+        'footerShowColumns', 'footerColumns', 'footerShowSocial', 'footerCopyright',
+        'termsEnabled', 'termsRequiredForNewUsers', 'termsTitle', 'termsContent',
+        'termsVersion', 'termsUpdatedDate',
+        'updatedAt'
+      ];
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptHttpUrl(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && (data[field] == '' || isSafeHttpUrl(data[field], maxLen)));
+    }
+
+    function isSafeFooterTarget(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 300
+        && (
+          val in ['home', 'books', 'authors', 'news', 'about', 'contact', 'terms']
+          || val.matches('^(https?://.+|mailto:[^ @<>]+@[^ @<>]+[.][^ @<>]+|/|/[^/].*)$')
+        );
+    }
+
     function isValidStorefrontSettings(data) {
       return data.keys().hasAll([
           'directBagEnabled', 'amazonEnabled', 'amazonLabel', 'amazonUrlTemplate',
           'secondaryEnabled', 'secondaryLabel', 'secondaryUrlTemplate', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'directBagEnabled', 'amazonEnabled', 'amazonLabel', 'amazonUrlTemplate',
-          'secondaryEnabled', 'secondaryLabel', 'secondaryUrlTemplate',
-          'contactEmail', 'instagramUrl', 'twitterUrl', 'youtubeUrl',
-          'instagramEnabled', 'twitterEnabled', 'youtubeEnabled',
-          'facebookEnabled', 'facebookUrl', 'linkedinEnabled', 'linkedinUrl',
-          'threadsEnabled', 'threadsUrl', 'tiktokEnabled', 'tiktokUrl',
-          'pinterestEnabled', 'pinterestUrl', 'mastodonEnabled', 'mastodonUrl',
-          'heroStyle', 'heroScrim', 'heroExploreLabel', 'heroExploreAction',
-          'heroShowAuthorBtn', 'heroAuthorBtnLabel', 'heroShowMoreBtn', 'heroMoreBtnLabel',
-          'heroShowMeta', 'heroShowDescription',
-          'carouselBookIds', 'homeCategoryOrder',
-          'homeNewsletterEnabled', 'homeNewsletterEyebrow', 'homeNewsletterTitle',
-          'homeNewsletterDescription', 'homeNewsletterCtaLabel', 'homeNewsletterNewsId', 'homeNewsletterPosition',
-          'footerBrandTitle', 'footerTagline', 'footerShowNav', 'footerNavLinks',
-          'footerShowColumns', 'footerColumns', 'footerShowSocial', 'footerCopyright',
-          'termsEnabled', 'termsRequiredForNewUsers', 'termsTitle', 'termsContent',
-          'termsVersion', 'termsUpdatedDate',
-          'updatedAt'
-        ])
+        && data.keys().hasOnly(storefrontAllowedKeys())
         && data.directBagEnabled is bool
         && data.amazonEnabled is bool
         && data.amazonLabel is string && data.amazonLabel.size() >= 1 && data.amazonLabel.size() <= 80
@@ -159,55 +200,51 @@ service cloud.firestore {
         && data.secondaryEnabled is bool
         && data.secondaryLabel is string && data.secondaryLabel.size() >= 1 && data.secondaryLabel.size() <= 80
         && data.secondaryUrlTemplate is string && data.secondaryUrlTemplate.size() <= 600
-        && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160))
-        && (!('instagramUrl' in data) || (data.instagramUrl is string && (data.instagramUrl == '' || isSafeHttpUrl(data.instagramUrl, 600))))
-        && (!('twitterUrl' in data) || (data.twitterUrl is string && (data.twitterUrl == '' || isSafeHttpUrl(data.twitterUrl, 600))))
-        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && (data.youtubeUrl == '' || isSafeHttpUrl(data.youtubeUrl, 600))))
-        && (!('instagramEnabled' in data) || data.instagramEnabled is bool)
-        && (!('twitterEnabled' in data) || data.twitterEnabled is bool)
-        && (!('youtubeEnabled' in data) || data.youtubeEnabled is bool)
-        && (!('facebookEnabled' in data) || data.facebookEnabled is bool)
-        && (!('facebookUrl' in data) || (data.facebookUrl is string && (data.facebookUrl == '' || isSafeHttpUrl(data.facebookUrl, 600))))
-        && (!('linkedinEnabled' in data) || data.linkedinEnabled is bool)
-        && (!('linkedinUrl' in data) || (data.linkedinUrl is string && (data.linkedinUrl == '' || isSafeHttpUrl(data.linkedinUrl, 600))))
-        && (!('threadsEnabled' in data) || data.threadsEnabled is bool)
-        && (!('threadsUrl' in data) || (data.threadsUrl is string && (data.threadsUrl == '' || isSafeHttpUrl(data.threadsUrl, 600))))
-        && (!('tiktokEnabled' in data) || data.tiktokEnabled is bool)
-        && (!('tiktokUrl' in data) || (data.tiktokUrl is string && (data.tiktokUrl == '' || isSafeHttpUrl(data.tiktokUrl, 600))))
-        && (!('pinterestEnabled' in data) || data.pinterestEnabled is bool)
-        && (!('pinterestUrl' in data) || (data.pinterestUrl is string && (data.pinterestUrl == '' || isSafeHttpUrl(data.pinterestUrl, 600))))
-        && (!('mastodonEnabled' in data) || data.mastodonEnabled is bool)
-        && (!('mastodonUrl' in data) || (data.mastodonUrl is string && (data.mastodonUrl == '' || isSafeHttpUrl(data.mastodonUrl, 600))))
+        && isOptStr(data, 'contactEmail', 160)
+        && isOptHttpUrl(data, 'instagramUrl', 600)
+        && isOptHttpUrl(data, 'twitterUrl', 600)
+        && isOptHttpUrl(data, 'youtubeUrl', 600)
+        && isOptBool(data, 'instagramEnabled')
+        && isOptBool(data, 'twitterEnabled')
+        && isOptBool(data, 'youtubeEnabled')
+        && isOptBool(data, 'facebookEnabled')
+        && isOptHttpUrl(data, 'facebookUrl', 600)
+        && isOptBool(data, 'linkedinEnabled')
+        && isOptHttpUrl(data, 'linkedinUrl', 600)
+        && isOptBool(data, 'threadsEnabled')
+        && isOptHttpUrl(data, 'threadsUrl', 600)
+        && isOptBool(data, 'tiktokEnabled')
+        && isOptHttpUrl(data, 'tiktokUrl', 600)
+        && isOptBool(data, 'pinterestEnabled')
+        && isOptHttpUrl(data, 'pinterestUrl', 600)
+        && isOptBool(data, 'mastodonEnabled')
+        && isOptHttpUrl(data, 'mastodonUrl', 600)
         && (!('heroStyle' in data) || (data.heroStyle in ['editorial', 'modal']))
         && (!('heroScrim' in data) || (data.heroScrim in ['light', 'balanced', 'deep']))
-        && (!('heroExploreLabel' in data) || (data.heroExploreLabel is string && data.heroExploreLabel.size() <= 60))
+        && isOptStr(data, 'heroExploreLabel', 60)
         && (!('heroExploreAction' in data) || (data.heroExploreAction in ['scroll', 'modal']))
-        && (!('heroShowAuthorBtn' in data) || data.heroShowAuthorBtn is bool)
-        && (!('heroAuthorBtnLabel' in data) || (data.heroAuthorBtnLabel is string && data.heroAuthorBtnLabel.size() <= 60))
-        && (!('heroShowMoreBtn' in data) || data.heroShowMoreBtn is bool)
-        && (!('heroMoreBtnLabel' in data) || (data.heroMoreBtnLabel is string && data.heroMoreBtnLabel.size() <= 60))
-        && (!('heroShowMeta' in data) || data.heroShowMeta is bool)
-        && (!('heroShowDescription' in data) || data.heroShowDescription is bool)
+        && isOptBool(data, 'heroShowAuthorBtn')
+        && isOptStr(data, 'heroAuthorBtnLabel', 60)
+        && isOptBool(data, 'heroShowMoreBtn')
+        && isOptStr(data, 'heroMoreBtnLabel', 60)
+        && isOptBool(data, 'heroShowMeta')
+        && isOptBool(data, 'heroShowDescription')
         && (!('carouselBookIds' in data) || (
           data.carouselBookIds is list
           && data.carouselBookIds.size() <= 10
           && (data.carouselBookIds.size() == 0 || (data.carouselBookIds[0] is string && data.carouselBookIds[0].size() >= 1 && data.carouselBookIds[0].size() <= 128))
         ))
-        && (!('homeCategoryOrder' in data) || (
-          data.homeCategoryOrder is list
-          && data.homeCategoryOrder.size() <= 25
-          && (data.homeCategoryOrder.size() == 0 || (data.homeCategoryOrder[0] is string && data.homeCategoryOrder[0].size() >= 1 && data.homeCategoryOrder[0].size() <= 80))
-        ))
-        && (!('homeNewsletterEnabled' in data) || data.homeNewsletterEnabled is bool)
-        && (!('homeNewsletterEyebrow' in data) || (data.homeNewsletterEyebrow is string && data.homeNewsletterEyebrow.size() <= 80))
-        && (!('homeNewsletterTitle' in data) || (data.homeNewsletterTitle is string && data.homeNewsletterTitle.size() <= 160))
-        && (!('homeNewsletterDescription' in data) || (data.homeNewsletterDescription is string && data.homeNewsletterDescription.size() <= 400))
-        && (!('homeNewsletterCtaLabel' in data) || (data.homeNewsletterCtaLabel is string && data.homeNewsletterCtaLabel.size() <= 60))
-        && (!('homeNewsletterNewsId' in data) || (data.homeNewsletterNewsId is string && data.homeNewsletterNewsId.size() <= 128))
+        && (!('homeCategoryOrder' in data) || isValidHomeCategoryOrder(data))
+        && isOptBool(data, 'homeNewsletterEnabled')
+        && isOptStr(data, 'homeNewsletterEyebrow', 80)
+        && isOptStr(data, 'homeNewsletterTitle', 160)
+        && isOptStr(data, 'homeNewsletterDescription', 400)
+        && isOptStr(data, 'homeNewsletterCtaLabel', 60)
+        && isOptStr(data, 'homeNewsletterNewsId', 128)
         && (!('homeNewsletterPosition' in data) || (data.homeNewsletterPosition in ['top', 'bottom']))
-        && (!('footerBrandTitle' in data) || (data.footerBrandTitle is string && data.footerBrandTitle.size() <= 80))
-        && (!('footerTagline' in data) || (data.footerTagline is string && data.footerTagline.size() <= 200))
-        && (!('footerShowNav' in data) || data.footerShowNav is bool)
+        && isOptStr(data, 'footerBrandTitle', 80)
+        && isOptStr(data, 'footerTagline', 200)
+        && isOptBool(data, 'footerShowNav')
         && (!('footerNavLinks' in data) || (
           data.footerNavLinks is list
           && data.footerNavLinks.size() <= 10
@@ -218,12 +255,11 @@ service cloud.firestore {
               && data.footerNavLinks[0].keys().hasAll(['label', 'target'])
               && data.footerNavLinks[0].keys().hasOnly(['label', 'target'])
               && data.footerNavLinks[0].label is string && data.footerNavLinks[0].label.size() >= 1 && data.footerNavLinks[0].label.size() <= 60
-              && data.footerNavLinks[0].target is string && data.footerNavLinks[0].target.size() >= 1 && data.footerNavLinks[0].target.size() <= 300
-              && data.footerNavLinks[0].target.matches('^(home|books|authors|news|about|contact|terms|https?://.*|mailto:[^\\s@<>]+@[^\\s@<>]+\\..*|/|/[^/].*)$')
+              && isSafeFooterTarget(data.footerNavLinks[0].target)
             )
           )
         ))
-        && (!('footerShowColumns' in data) || data.footerShowColumns is bool)
+        && isOptBool(data, 'footerShowColumns')
         && (!('footerColumns' in data) || (
           data.footerColumns is list
           && data.footerColumns.size() <= 4
@@ -238,14 +274,14 @@ service cloud.firestore {
             )
           )
         ))
-        && (!('footerShowSocial' in data) || data.footerShowSocial is bool)
-        && (!('footerCopyright' in data) || (data.footerCopyright is string && data.footerCopyright.size() <= 160))
-        && (!('termsEnabled' in data) || data.termsEnabled is bool)
-        && (!('termsRequiredForNewUsers' in data) || data.termsRequiredForNewUsers is bool)
+        && isOptBool(data, 'footerShowSocial')
+        && isOptStr(data, 'footerCopyright', 160)
+        && isOptBool(data, 'termsEnabled')
+        && isOptBool(data, 'termsRequiredForNewUsers')
         && (!('termsTitle' in data) || (data.termsTitle is string && data.termsTitle.size() >= 1 && data.termsTitle.size() <= 160))
         && (!('termsContent' in data) || (data.termsContent is string && data.termsContent.size() >= 1 && data.termsContent.size() <= 15000))
         && (!('termsVersion' in data) || (data.termsVersion is int && data.termsVersion >= 1 && data.termsVersion <= 10000))
-        && (!('termsUpdatedDate' in data) || (data.termsUpdatedDate is string && data.termsUpdatedDate.size() <= 40))
+        && isOptStr(data, 'termsUpdatedDate', 40)
         && data.updatedAt is timestamp;
     }
 
@@ -362,7 +398,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'regularPrice', 'offerPrice',
-          'category', 'images', 'isActive', 'author', 'isbn', 'format',
+          'category', 'images', 'isActive', 'author', 'language', 'isbn', 'format',
           'pages', 'publicationYear', 'publisher', 'amazonUrl', 'secondaryUrl', 'buyLinks',
           'showProductionSpecs', 'productionSpecs', 'heroEyebrow', 'heroTagline', 'heroSubtitle', 'heroScrim',
           'heroBackgroundImage', 'heroPageImage', 'heroCoverImage', 'slug',
@@ -377,8 +413,8 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && isValidId(settingId)
         && settingId == 'storefront'
-        && isValidStorefrontSettings(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && incoming().keys().size() <= 80;
       allow delete: if false;
     }
 

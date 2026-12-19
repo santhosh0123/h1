@@ -9,7 +9,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { BookProduct, HeroScrimOption, StorefrontSettings } from '../types/store';
+import { BookProduct, getBookSlug, HeroScrimOption, StorefrontSettings } from '../types/store';
 import { resolveBookBuyLinks } from '../utils/buyingLinks';
 import {
   CoverHeroPalette,
@@ -27,7 +27,7 @@ interface BookCoverHeroProps {
   onSelectShowcaseIndex?: (idx: number) => void;
   primaryActionMode?: 'default' | 'open-book';
   variant?: 'full' | 'carousel';
-  onExploreBook: (book: BookProduct) => void;
+  onExploreBook: (book: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
   onMeetAuthor: (book: BookProduct) => void;
   onMorePublications?: () => void;
 }
@@ -484,21 +484,39 @@ export const BookCoverHero: React.FC<BookCoverHeroProps> = ({
                 isCarouselCard ? 'pt-1 flex flex-wrap items-center gap-2.5' : 'pt-2 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3'
               }`}
             >
-              <button
-                type="button"
-                onClick={handlePrimaryExplore}
-                style={{
-                  backgroundColor: palette.accentFill,
-                  color: palette.accentText,
-                  borderColor: palette.accentBorder,
-                }}
-                className={`group ${
-                  isCarouselCard ? 'min-h-[42px] px-4 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-6 py-3 text-sm'
-                } rounded-lg border backdrop-blur-md font-semibold inline-flex items-center justify-center sm:justify-start gap-2 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
-              >
-                <span>{heroExploreLabel}</span>
-                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-              </button>
+              {primaryActionMode === 'open-book' ? (
+                <a
+                  href={`/books/${getBookSlug(book)}`}
+                  onClick={(e) => onExploreBook(book, e)}
+                  style={{
+                    backgroundColor: palette.accentFill,
+                    color: palette.accentText,
+                    borderColor: palette.accentBorder,
+                  }}
+                  className={`group ${
+                    isCarouselCard ? 'min-h-[42px] px-4 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-6 py-3 text-sm'
+                  } rounded-lg border backdrop-blur-md font-semibold inline-flex items-center justify-center sm:justify-start gap-2 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
+                >
+                  <span>{heroExploreLabel}</span>
+                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePrimaryExplore}
+                  style={{
+                    backgroundColor: palette.accentFill,
+                    color: palette.accentText,
+                    borderColor: palette.accentBorder,
+                  }}
+                  className={`group ${
+                    isCarouselCard ? 'min-h-[42px] px-4 py-2 text-xs sm:text-sm' : 'min-h-[48px] px-6 py-3 text-sm'
+                  } rounded-lg border backdrop-blur-md font-semibold inline-flex items-center justify-center sm:justify-start gap-2 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`}
+                >
+                  <span>{heroExploreLabel}</span>
+                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                </button>
+              )}
 
               {heroShowAuthorBtn && (
                 <button

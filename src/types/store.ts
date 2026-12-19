@@ -46,6 +46,7 @@ export interface BookProduct {
   images: string[];
   isActive: boolean;
   author?: string;
+  language?: string;
   isbn?: string;
   format?: string;
   pages?: number;
@@ -279,6 +280,38 @@ export const DEFAULT_CATEGORIES = [
   'Literary Essays',
   'Fiction & Chronicles',
 ] as const;
+
+export const DEFAULT_LANGUAGES = [
+  'English',
+  'Malayalam',
+  'Hindi',
+  'Tamil',
+  'Kannada',
+  'Telugu',
+  'Spanish',
+  'French',
+  'German',
+  'Arabic',
+] as const;
+
+export function resolveBookLanguage(
+  book: Pick<BookProduct, 'language' | 'title' | 'description'>
+): string {
+  const explicit = (book.language || '').trim();
+  if (explicit) return explicit;
+
+  const sample = `${book.title || ''} ${book.description || ''}`;
+  if (/[\u0D00-\u0D7F]/.test(sample)) return 'Malayalam';
+  if (/[\u0B80-\u0BFF]/.test(sample)) return 'Tamil';
+  if (/[\u0C80-\u0CFF]/.test(sample)) return 'Kannada';
+  if (/[\u0C00-\u0C7F]/.test(sample)) return 'Telugu';
+  if (/[\u0900-\u097F]/.test(sample)) return 'Hindi';
+  if (/[\u0600-\u06FF]/.test(sample)) return 'Arabic';
+  if (/[\u3040-\u30FF]/.test(sample)) return 'Japanese';
+  if (/[\uAC00-\uD7AF]/.test(sample)) return 'Korean';
+  if (/[\u4E00-\u9FFF]/.test(sample)) return 'Chinese';
+  return 'English';
+}
 
 export type AppView =
   | 'home'

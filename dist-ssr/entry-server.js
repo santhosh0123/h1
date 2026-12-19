@@ -76,6 +76,33 @@ var DEFAULT_CATEGORIES = [
 	"Literary Essays",
 	"Fiction & Chronicles"
 ];
+var DEFAULT_LANGUAGES = [
+	"English",
+	"Malayalam",
+	"Hindi",
+	"Tamil",
+	"Kannada",
+	"Telugu",
+	"Spanish",
+	"French",
+	"German",
+	"Arabic"
+];
+function resolveBookLanguage(book) {
+	const explicit = (book.language || "").trim();
+	if (explicit) return explicit;
+	const sample = `${book.title || ""} ${book.description || ""}`;
+	if (/[\u0D00-\u0D7F]/.test(sample)) return "Malayalam";
+	if (/[\u0B80-\u0BFF]/.test(sample)) return "Tamil";
+	if (/[\u0C80-\u0CFF]/.test(sample)) return "Kannada";
+	if (/[\u0C00-\u0C7F]/.test(sample)) return "Telugu";
+	if (/[\u0900-\u097F]/.test(sample)) return "Hindi";
+	if (/[\u0600-\u06FF]/.test(sample)) return "Arabic";
+	if (/[\u3040-\u30FF]/.test(sample)) return "Japanese";
+	if (/[\uAC00-\uD7AF]/.test(sample)) return "Korean";
+	if (/[\u4E00-\u9FFF]/.test(sample)) return "Chinese";
+	return "English";
+}
 function sanitizeBookSlug(raw) {
 	return raw.toLowerCase().trim().replace(/['’]/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 160);
 }
@@ -279,6 +306,7 @@ function mapProductDoc(id, data) {
 		images: Array.isArray(data.images) ? data.images.map(String) : [],
 		isActive: Boolean(data.isActive),
 		author: typeof data.author === "string" ? data.author : void 0,
+		language: typeof data.language === "string" && data.language.trim() ? data.language.trim() : void 0,
 		isbn: typeof data.isbn === "string" ? data.isbn : void 0,
 		format: typeof data.format === "string" ? data.format : void 0,
 		pages: typeof data.pages === "number" ? data.pages : void 0,
@@ -1325,6 +1353,7 @@ function buildValidatedPayload(input) {
 		isActive: Boolean(input.isActive)
 	};
 	if (input.author && input.author.trim()) payload.author = input.author.trim().slice(0, 120);
+	if (input.language && input.language.trim()) payload.language = input.language.trim().slice(0, 40);
 	if (input.isbn && input.isbn.trim()) payload.isbn = input.isbn.trim().slice(0, 40);
 	if (input.format && input.format.trim()) payload.format = input.format.trim().slice(0, 60);
 	if (input.pages !== void 0) {
@@ -1437,11 +1466,302 @@ async function fetchStorefrontSettings() {
 		return DEFAULT_STOREFRONT_SETTINGS;
 	}
 }
-async function saveStorefrontSettings(input) {
-	const path = "settings/storefront";
+var StorefrontSaveError = class extends Error {
+	constructor(message, diagnostic) {
+		super(message);
+		this.name = "StorefrontSaveError";
+		this.diagnostic = diagnostic;
+	}
+};
+var FOOTER_TARGET_RULES_RE = /^(home|books|authors|news|about|contact|terms|https?:\/\/.*|mailto:[^\s@<>]+@[^\s@<>]+\..*|\/|\/[^/].*)$/;
+var SAFE_HTTP_URL_RE = /^https?:\/\/.*/;
+var ALLOWED_STOREFRONT_KEYS = /* @__PURE__ */ new Set([
+	"directBagEnabled",
+	"amazonEnabled",
+	"amazonLabel",
+	"amazonUrlTemplate",
+	"secondaryEnabled",
+	"secondaryLabel",
+	"secondaryUrlTemplate",
+	"contactEmail",
+	"instagramUrl",
+	"twitterUrl",
+	"youtubeUrl",
+	"instagramEnabled",
+	"twitterEnabled",
+	"youtubeEnabled",
+	"facebookEnabled",
+	"facebookUrl",
+	"linkedinEnabled",
+	"linkedinUrl",
+	"threadsEnabled",
+	"threadsUrl",
+	"tiktokEnabled",
+	"tiktokUrl",
+	"pinterestEnabled",
+	"pinterestUrl",
+	"mastodonEnabled",
+	"mastodonUrl",
+	"heroStyle",
+	"heroScrim",
+	"heroExploreLabel",
+	"heroExploreAction",
+	"heroShowAuthorBtn",
+	"heroAuthorBtnLabel",
+	"heroShowMoreBtn",
+	"heroMoreBtnLabel",
+	"heroShowMeta",
+	"heroShowDescription",
+	"carouselBookIds",
+	"homeCategoryOrder",
+	"homeNewsletterEnabled",
+	"homeNewsletterEyebrow",
+	"homeNewsletterTitle",
+	"homeNewsletterDescription",
+	"homeNewsletterCtaLabel",
+	"homeNewsletterNewsId",
+	"homeNewsletterPosition",
+	"footerBrandTitle",
+	"footerTagline",
+	"footerShowNav",
+	"footerNavLinks",
+	"footerShowColumns",
+	"footerColumns",
+	"footerShowSocial",
+	"footerCopyright",
+	"termsEnabled",
+	"termsRequiredForNewUsers",
+	"termsTitle",
+	"termsContent",
+	"termsVersion",
+	"termsUpdatedDate",
+	"updatedAt"
+]);
+function normalizeHomeCategoryOrder(raw) {
+	if (!Array.isArray(raw)) return [];
+	return Array.from(new Set(raw.map((cat) => String(cat ?? "").trim().slice(0, 80)).filter(Boolean))).slice(0, 25);
+}
+function validateHomeCategoryOrderRule(order) {
+	if (!Array.isArray(order)) return {
+		field: "homeCategoryOrder",
+		message: "Category order must be a list of category names."
+	};
+	if (order.length > 25) return {
+		field: "homeCategoryOrder",
+		message: "Category order supports at most 25 categories."
+	};
+	for (let i = 0; i < order.length; i += 1) {
+		const item = order[i];
+		if (typeof item !== "string" || item.length < 1 || item.length > 80) return {
+			field: `homeCategoryOrder[${i}]`,
+			message: `Category label #${i + 1} must be between 1 and 80 characters.`
+		};
+	}
+	return null;
+}
+function validateStorefrontPayloadAgainstRules(payload) {
+	const keys = Object.keys(payload);
+	for (const key of keys) if (!ALLOWED_STOREFRONT_KEYS.has(key)) return {
+		field: key,
+		message: `Unexpected field "${key}" is not allowed by Firestore security rules.`
+	};
+	for (const req of [
+		"directBagEnabled",
+		"amazonEnabled",
+		"amazonLabel",
+		"amazonUrlTemplate",
+		"secondaryEnabled",
+		"secondaryLabel",
+		"secondaryUrlTemplate",
+		"updatedAt"
+	]) if (!(req in payload)) return {
+		field: req,
+		message: `Required field "${req}" is missing.`
+	};
+	if (typeof payload.amazonLabel !== "string" || payload.amazonLabel.length < 1 || payload.amazonLabel.length > 80) return {
+		field: "amazonLabel",
+		message: "Primary retailer label must be 1–80 characters."
+	};
+	if (typeof payload.secondaryLabel !== "string" || payload.secondaryLabel.length < 1 || payload.secondaryLabel.length > 80) return {
+		field: "secondaryLabel",
+		message: "Secondary retailer label must be 1–80 characters."
+	};
+	if (typeof payload.amazonUrlTemplate !== "string" || payload.amazonUrlTemplate.length > 600) return {
+		field: "amazonUrlTemplate",
+		message: "Primary retailer URL template must be 600 characters or fewer."
+	};
+	if (typeof payload.secondaryUrlTemplate !== "string" || payload.secondaryUrlTemplate.length > 600) return {
+		field: "secondaryUrlTemplate",
+		message: "Secondary retailer URL template must be 600 characters or fewer."
+	};
+	for (const field of [
+		"instagramUrl",
+		"twitterUrl",
+		"youtubeUrl",
+		"facebookUrl",
+		"linkedinUrl",
+		"threadsUrl",
+		"tiktokUrl",
+		"pinterestUrl",
+		"mastodonUrl"
+	]) {
+		const val = payload[field];
+		if (val !== void 0 && val !== "") {
+			if (typeof val !== "string" || val.length > 600 || !SAFE_HTTP_URL_RE.test(val)) return {
+				field,
+				message: `${field} must start with http:// or https:// and be 600 characters or fewer.`
+			};
+		}
+	}
+	const orderErr = validateHomeCategoryOrderRule(payload.homeCategoryOrder);
+	if (orderErr) return orderErr;
+	if (Array.isArray(payload.carouselBookIds)) {
+		if (payload.carouselBookIds.length > 10) return {
+			field: "carouselBookIds",
+			message: "Hero carousel supports at most 10 books."
+		};
+		if (payload.carouselBookIds.length > 0) {
+			const first = payload.carouselBookIds[0];
+			if (typeof first !== "string" || first.length < 1 || first.length > 128) return {
+				field: "carouselBookIds[0]",
+				message: "First carousel book ID must be 1–128 characters."
+			};
+		}
+	}
+	if (Array.isArray(payload.footerNavLinks)) {
+		if (payload.footerNavLinks.length > 10) return {
+			field: "footerNavLinks",
+			message: "Footer navigation supports at most 10 links."
+		};
+		if (payload.footerNavLinks.length > 0) {
+			const first = payload.footerNavLinks[0];
+			if (!first || typeof first.label !== "string" || first.label.length < 1 || first.label.length > 60) return {
+				field: "footerNavLinks[0].label",
+				message: "First footer link label must be 1–60 characters."
+			};
+			if (typeof first.target !== "string" || first.target.length < 1 || first.target.length > 300 || !FOOTER_TARGET_RULES_RE.test(first.target)) return {
+				field: "footerNavLinks[0].target",
+				message: `Footer link target "${String(first.target ?? "")}" does not match allowed page keys, paths, mailto:, or http(s) URLs.`
+			};
+		}
+	}
+	if (Array.isArray(payload.footerColumns)) {
+		if (payload.footerColumns.length > 4) return {
+			field: "footerColumns",
+			message: "Footer supports at most 4 editorial columns."
+		};
+		if (payload.footerColumns.length > 0) {
+			const first = payload.footerColumns[0];
+			if (!first || typeof first.heading !== "string" || first.heading.length > 80 || typeof first.body !== "string" || first.body.length > 400) return {
+				field: "footerColumns[0]",
+				message: "First footer column heading must be ≤ 80 chars and body ≤ 400 chars."
+			};
+		}
+	}
+	if (typeof payload.termsTitle !== "string" || payload.termsTitle.length < 1 || payload.termsTitle.length > 160) return {
+		field: "termsTitle",
+		message: "Terms title must be 1–160 characters."
+	};
+	if (typeof payload.termsContent !== "string" || payload.termsContent.length < 1 || payload.termsContent.length > 15e3) return {
+		field: "termsContent",
+		message: "Terms content must be 1–15,000 characters."
+	};
+	if (typeof payload.termsVersion !== "number" || !Number.isInteger(payload.termsVersion) || payload.termsVersion < 1 || payload.termsVersion > 1e4) return {
+		field: "termsVersion",
+		message: "Terms version must be a whole number between 1 and 10,000."
+	};
+	return null;
+}
+async function refreshAndVerifyAdminAuth(operation, path) {
+	const currentUser = auth.currentUser;
+	if (!currentUser) throw new StorefrontSaveError("Please sign in with a verified Admin account before saving.", {
+		source: "auth",
+		operation,
+		path,
+		message: "No active Firebase Auth session was found.",
+		authEmail: null,
+		emailVerified: false,
+		claimEmailVerified: null,
+		providerId: null,
+		tokenRefreshed: false,
+		isBootstrappedAdmin: false
+	});
+	let tokenRefreshed = false;
+	try {
+		await currentUser.getIdToken(true);
+		tokenRefreshed = true;
+	} catch {
+		tokenRefreshed = false;
+	}
+	let claimEmail = currentUser.email ?? null;
+	let claimEmailVerified = currentUser.emailVerified;
+	let providerId = currentUser.providerData[0]?.providerId ?? null;
+	try {
+		const tokenResult = await currentUser.getIdTokenResult(false);
+		claimEmail = typeof tokenResult.claims.email === "string" ? tokenResult.claims.email : claimEmail;
+		claimEmailVerified = typeof tokenResult.claims.email_verified === "boolean" ? tokenResult.claims.email_verified : claimEmailVerified;
+		providerId = tokenResult.signInProvider ?? providerId;
+	} catch {}
+	const bootstrapped = isBootstrappedAdminEmail(claimEmail ?? currentUser.email);
+	if (!currentUser.emailVerified || claimEmailVerified !== true) throw new StorefrontSaveError("Your sign-in token does not have a verified email claim. Please sign out and sign back in with Google.", {
+		source: "auth",
+		operation,
+		path,
+		message: "Refreshed Auth ID token email_verified claim is not true.",
+		authEmail: claimEmail ?? currentUser.email ?? null,
+		emailVerified: currentUser.emailVerified,
+		claimEmailVerified,
+		providerId,
+		tokenRefreshed,
+		isBootstrappedAdmin: bootstrapped
+	});
+	return {
+		user: currentUser,
+		tokenRefreshed,
+		claimEmail,
+		claimEmailVerified,
+		providerId,
+		isBootstrappedAdmin: bootstrapped
+	};
+}
+function throwStorefrontFirestoreError(error, operationType, path, ctx, docExists) {
+	const errMessage = error instanceof Error ? error.message : String(error);
+	const errInfo = {
+		error: errMessage,
+		authInfo: {
+			userId: auth.currentUser?.uid ?? null,
+			email: auth.currentUser?.email ?? null,
+			emailVerified: auth.currentUser?.emailVerified ?? null,
+			isAnonymous: auth.currentUser?.isAnonymous ?? null,
+			tenantId: auth.currentUser?.tenantId ?? null,
+			providerInfo: auth.currentUser?.providerData?.map((provider) => ({
+				providerId: provider.providerId,
+				email: provider.email
+			})) || []
+		},
+		operationType,
+		path
+	};
+	console.error("Firestore Error: ", JSON.stringify(errInfo));
+	const op = operationType === OperationType.CREATE ? "create" : operationType === OperationType.UPDATE ? "update" : "write";
+	throw new StorefrontSaveError(JSON.stringify(errInfo), {
+		source: "firestore",
+		operation: op,
+		path,
+		message: errMessage,
+		authEmail: ctx.claimEmail ?? auth.currentUser?.email ?? null,
+		emailVerified: auth.currentUser?.emailVerified ?? false,
+		claimEmailVerified: ctx.claimEmailVerified,
+		providerId: ctx.providerId,
+		tokenRefreshed: ctx.tokenRefreshed,
+		isBootstrappedAdmin: ctx.isBootstrappedAdmin,
+		docExists
+	});
+}
+function buildStorefrontPayload(input) {
 	const cleanCarouselIds = Array.isArray(input.carouselBookIds) ? Array.from(new Set(input.carouselBookIds.map((id) => id.trim().slice(0, 128)).filter(Boolean))).slice(0, 10) : [];
-	const cleanCategoryOrder = Array.isArray(input.homeCategoryOrder) ? Array.from(new Set(input.homeCategoryOrder.map((cat) => String(cat ?? "").trim().slice(0, 80)).filter(Boolean))).slice(0, 25) : [];
-	const payload = {
+	const cleanCategoryOrder = normalizeHomeCategoryOrder(input.homeCategoryOrder);
+	return {
 		directBagEnabled: Boolean(input.directBagEnabled),
 		amazonEnabled: Boolean(input.amazonEnabled),
 		amazonLabel: (input.amazonLabel.trim() || "Buy on Amazon").slice(0, 80),
@@ -1509,8 +1829,128 @@ async function saveStorefrontSettings(input) {
 		termsUpdatedDate: ((input.termsUpdatedDate ?? "").trim() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 40),
 		updatedAt: serverTimestamp()
 	};
+}
+async function diagnoseStorefrontWriteAccess(draftSettings) {
+	const path = "settings/storefront";
+	const preflightErr = validateStorefrontPayloadAgainstRules(buildStorefrontPayload(draftSettings));
 	const currentUser = auth.currentUser;
-	if (!currentUser || !currentUser.emailVerified) throw new Error("Please sign in with a verified Admin account before saving storefront settings.");
+	if (!currentUser) return {
+		source: "auth",
+		operation: "update",
+		path,
+		message: "Not signed in.",
+		authEmail: null,
+		emailVerified: false,
+		claimEmailVerified: null,
+		providerId: null,
+		tokenRefreshed: false,
+		isBootstrappedAdmin: false,
+		docExists: null
+	};
+	let tokenRefreshed = false;
+	try {
+		await currentUser.getIdToken(true);
+		tokenRefreshed = true;
+	} catch {
+		tokenRefreshed = false;
+	}
+	let claimEmail = currentUser.email ?? null;
+	let claimEmailVerified = currentUser.emailVerified;
+	let providerId = currentUser.providerData[0]?.providerId ?? null;
+	try {
+		const tokenResult = await currentUser.getIdTokenResult(false);
+		claimEmail = typeof tokenResult.claims.email === "string" ? tokenResult.claims.email : claimEmail;
+		claimEmailVerified = typeof tokenResult.claims.email_verified === "boolean" ? tokenResult.claims.email_verified : claimEmailVerified;
+		providerId = tokenResult.signInProvider ?? providerId;
+	} catch {}
+	let docExists = null;
+	try {
+		docExists = (await getDoc(doc(db, "settings", "storefront"))).exists();
+	} catch {
+		docExists = null;
+	}
+	const bootstrapped = isBootstrappedAdminEmail(claimEmail ?? currentUser.email);
+	if (preflightErr) return {
+		source: "preflight",
+		operation: docExists ? "update" : "create",
+		path,
+		message: preflightErr.message,
+		failingField: preflightErr.field,
+		authEmail: claimEmail,
+		emailVerified: currentUser.emailVerified,
+		claimEmailVerified,
+		providerId,
+		tokenRefreshed,
+		isBootstrappedAdmin: bootstrapped,
+		docExists
+	};
+	return {
+		source: claimEmailVerified === true ? "firestore" : "auth",
+		operation: docExists ? "update" : "create",
+		path,
+		message: claimEmailVerified !== true ? "Refreshed token is missing email_verified = true." : "Auth token claims and client payload checks passed.",
+		authEmail: claimEmail,
+		emailVerified: currentUser.emailVerified,
+		claimEmailVerified,
+		providerId,
+		tokenRefreshed,
+		isBootstrappedAdmin: bootstrapped,
+		docExists
+	};
+}
+async function saveHomeCategoryOrder(order, fallbackSettings) {
+	const path = "settings/storefront";
+	const cleanCategoryOrder = normalizeHomeCategoryOrder(order);
+	const preflightErr = validateHomeCategoryOrderRule(cleanCategoryOrder);
+	if (preflightErr) throw new StorefrontSaveError(preflightErr.message, {
+		source: "preflight",
+		operation: "update",
+		path,
+		message: preflightErr.message,
+		failingField: preflightErr.field,
+		authEmail: auth.currentUser?.email ?? null,
+		emailVerified: auth.currentUser?.emailVerified ?? false
+	});
+	const ctx = await refreshAndVerifyAdminAuth("update", path);
+	const docRef = doc(db, "settings", "storefront");
+	let docExists = false;
+	try {
+		docExists = (await getDoc(docRef)).exists();
+	} catch {
+		docExists = true;
+	}
+	if (!docExists) return saveStorefrontSettings({
+		...fallbackSettings,
+		homeCategoryOrder: cleanCategoryOrder
+	});
+	try {
+		await updateDoc(docRef, {
+			homeCategoryOrder: cleanCategoryOrder,
+			updatedAt: serverTimestamp()
+		});
+		return {
+			...fallbackSettings,
+			homeCategoryOrder: cleanCategoryOrder,
+			updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+	} catch (error) {
+		throwStorefrontFirestoreError(error, OperationType.UPDATE, path, ctx, true);
+	}
+}
+async function saveStorefrontSettings(input) {
+	const path = "settings/storefront";
+	const payload = buildStorefrontPayload(input);
+	const preflightErr = validateStorefrontPayloadAgainstRules(payload);
+	if (preflightErr) throw new StorefrontSaveError(preflightErr.message, {
+		source: "preflight",
+		operation: "write",
+		path,
+		message: preflightErr.message,
+		failingField: preflightErr.field,
+		authEmail: auth.currentUser?.email ?? null,
+		emailVerified: auth.currentUser?.emailVerified ?? false
+	});
+	const ctx = await refreshAndVerifyAdminAuth("write", path);
 	try {
 		await setDoc(doc(db, "settings", "storefront"), payload);
 		return {
@@ -1576,7 +2016,7 @@ async function saveStorefrontSettings(input) {
 			updatedAt: (/* @__PURE__ */ new Date()).toISOString()
 		};
 	} catch (error) {
-		handleFirestoreError(error, OperationType.WRITE, path);
+		throwStorefrontFirestoreError(error, OperationType.WRITE, path, ctx, null);
 	}
 }
 async function seedStarterCatalogToFirestore(books) {
@@ -2741,14 +3181,12 @@ function upsertCanonicalLink(href) {
 }
 function upsertJsonLd(data) {
 	if (typeof document === "undefined") return;
-	let script = document.getElementById("h1-seo-jsonld");
-	if (!script) {
-		script = document.createElement("script");
-		script.id = "h1-seo-jsonld";
-		script.type = "application/ld+json";
-		document.head.appendChild(script);
-	}
+	document.head.querySelectorAll("script#h1-seo-jsonld, script[type=\"application/ld+json\"]").forEach((node) => node.remove());
+	const script = document.createElement("script");
+	script.id = "h1-seo-jsonld";
+	script.type = "application/ld+json";
 	script.textContent = JSON.stringify(data);
+	document.head.appendChild(script);
 }
 function applyRouteSeo(params) {
 	if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -3015,6 +3453,7 @@ var EMPTY_FORM_STATE = {
 	images: [],
 	isActive: true,
 	author: "",
+	language: "",
 	isbn: "",
 	format: "Linen Hardcover",
 	pagesStr: "240",
@@ -3088,6 +3527,10 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 	const [roleUpdatingUid, setRoleUpdatingUid] = useState(null);
 	const [carouselDraftIds, setCarouselDraftIds] = useState(storefrontSettings.carouselBookIds || []);
 	const [savingAll, setSavingAll] = useState(false);
+	const [savingOrder, setSavingOrder] = useState(false);
+	const [diagnosing, setDiagnosing] = useState(false);
+	const [writeDiagnostic, setWriteDiagnostic] = useState(null);
+	const skipNextDraftSyncRef = React.useRef(false);
 	const [settingsForm, setSettingsForm] = useState({
 		directBagEnabled: false,
 		amazonEnabled: storefrontSettings.amazonEnabled,
@@ -3219,6 +3662,14 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 		setActiveTab(initialTab);
 	}, [initialTab]);
 	useEffect(() => {
+		if (skipNextDraftSyncRef.current) {
+			skipNextDraftSyncRef.current = false;
+			setSettingsForm((prev) => ({
+				...prev,
+				homeCategoryOrder: storefrontSettings.homeCategoryOrder || []
+			}));
+			return;
+		}
 		setCarouselDraftIds(storefrontSettings.carouselBookIds || []);
 		setSettingsForm({
 			directBagEnabled: false,
@@ -3407,6 +3858,7 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 			images: [...book.images],
 			isActive: book.isActive,
 			author: book.author || "",
+			language: book.language || "",
 			isbn: book.isbn || "",
 			format: book.format || "",
 			pagesStr: book.pages ? String(book.pages) : "",
@@ -3598,6 +4050,7 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 			images: resolvedImages,
 			isActive: form.isActive,
 			author: form.author.trim() || void 0,
+			language: form.language.trim().slice(0, 40) || void 0,
 			isbn: form.isbn.trim() || void 0,
 			format: form.format.trim() || void 0,
 			pages: parsedPages,
@@ -3646,6 +4099,7 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 				images: book.images,
 				isActive: !book.isActive,
 				author: book.author,
+				language: book.language,
 				isbn: book.isbn,
 				format: book.format,
 				pages: book.pages,
@@ -3696,6 +4150,7 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 	const saveAllStorefront = async (overrides) => {
 		setErrorMsg(null);
 		setFeedback(null);
+		setWriteDiagnostic(null);
 		if (settingsForm.amazonEnabled && !settingsForm.amazonLabel.trim()) {
 			setErrorMsg("Primary retailer button label is required when enabled.");
 			return;
@@ -3738,9 +4193,51 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 			onSettingsUpdated(saved);
 			setFeedback(overrides?.successMessage ?? "Saved all homepage, footer, carousel, and storefront settings.");
 		} catch (err) {
+			if (err instanceof StorefrontSaveError) setWriteDiagnostic(err.diagnostic);
 			setErrorMsg(formatErrorMessage(err, "Failed to save changes."));
 		} finally {
 			setSavingAll(false);
+		}
+	};
+	const hasUnsavedCategoryOrder = useMemo(() => {
+		return JSON.stringify(storefrontSettings.homeCategoryOrder || []) !== JSON.stringify(settingsForm.homeCategoryOrder || []);
+	}, [storefrontSettings.homeCategoryOrder, settingsForm.homeCategoryOrder]);
+	const saveCategoryOrderOnly = async (nextOrder, successMessage = "Homepage category order saved.") => {
+		setErrorMsg(null);
+		setFeedback(null);
+		setWriteDiagnostic(null);
+		const targetOrder = nextOrder ?? settingsForm.homeCategoryOrder;
+		setSavingOrder(true);
+		try {
+			const saved = await saveHomeCategoryOrder(targetOrder, storefrontSettings);
+			skipNextDraftSyncRef.current = true;
+			setSettingsForm((prev) => ({
+				...prev,
+				homeCategoryOrder: saved.homeCategoryOrder
+			}));
+			onSettingsUpdated({
+				...storefrontSettings,
+				homeCategoryOrder: saved.homeCategoryOrder,
+				updatedAt: saved.updatedAt
+			});
+			setFeedback(successMessage);
+		} catch (err) {
+			if (err instanceof StorefrontSaveError) setWriteDiagnostic(err.diagnostic);
+			setErrorMsg(formatErrorMessage(err, "Failed to save homepage category order."));
+		} finally {
+			setSavingOrder(false);
+		}
+	};
+	const handleRunWriteDiagnostics = async () => {
+		setDiagnosing(true);
+		try {
+			const diag = await diagnoseStorefrontWriteAccess({
+				...settingsForm,
+				carouselBookIds: carouselDraftIds
+			});
+			setWriteDiagnostic(diag);
+		} catch {} finally {
+			setDiagnosing(false);
 		}
 	};
 	const handleSaveSettings = async (e) => {
@@ -4222,10 +4719,80 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 					children: "Dismiss"
 				})]
 			}),
-			errorMsg && /* @__PURE__ */ jsx("div", {
+			errorMsg && /* @__PURE__ */ jsxs("div", {
 				role: "alert",
-				className: "p-3.5 rounded-lg bg-[#FDF2F0] border border-[#EBC5BE] text-sm text-[#9F3120]",
-				children: errorMsg
+				className: "p-4 rounded-lg bg-[#FDF2F0] border border-[#EBC5BE] text-sm text-[#9F3120] space-y-2.5",
+				children: [/* @__PURE__ */ jsxs("div", {
+					className: "flex flex-col sm:flex-row sm:items-start justify-between gap-2",
+					children: [/* @__PURE__ */ jsx("p", {
+						className: "font-medium leading-snug",
+						children: errorMsg
+					}), /* @__PURE__ */ jsxs("div", {
+						className: "flex items-center gap-3 shrink-0",
+						children: [errorMsg.toLowerCase().includes("permission") && /* @__PURE__ */ jsx("button", {
+							type: "button",
+							disabled: diagnosing,
+							onClick: () => void handleRunWriteDiagnostics(),
+							className: "text-xs font-medium underline hover:text-[#7D2417] cursor-pointer disabled:opacity-60 whitespace-nowrap",
+							children: diagnosing ? "Checking..." : "Check Permissions"
+						}), /* @__PURE__ */ jsx("button", {
+							type: "button",
+							onClick: () => {
+								setErrorMsg(null);
+								setWriteDiagnostic(null);
+							},
+							className: "text-xs underline hover:text-[#7D2417] cursor-pointer whitespace-nowrap",
+							children: "Dismiss"
+						})]
+					})]
+				}), writeDiagnostic && /* @__PURE__ */ jsxs("div", {
+					className: "rounded-md bg-white/80 border border-[#EBC5BE] px-3 py-2 text-[11px] text-[#5A5751] space-y-1",
+					children: [
+						/* @__PURE__ */ jsxs("p", {
+							className: "font-semibold text-[#7D2417]",
+							children: [
+								"Write Diagnostic (",
+								writeDiagnostic.source,
+								" · ",
+								writeDiagnostic.operation,
+								" on",
+								" ",
+								/* @__PURE__ */ jsx("span", {
+									className: "font-mono",
+									children: writeDiagnostic.path
+								}),
+								")"
+							]
+						}),
+						/* @__PURE__ */ jsx("p", { children: writeDiagnostic.message }),
+						writeDiagnostic.failingField && /* @__PURE__ */ jsxs("p", { children: [
+							"Failing field:",
+							" ",
+							/* @__PURE__ */ jsx("span", {
+								className: "font-mono font-semibold text-[#161615]",
+								children: writeDiagnostic.failingField
+							})
+						] }),
+						/* @__PURE__ */ jsxs("p", {
+							className: "font-mono text-[10px] text-[#6B665D] break-all",
+							children: [
+								"email=",
+								writeDiagnostic.authEmail ?? "none",
+								" · verified=",
+								String(writeDiagnostic.emailVerified ?? false),
+								" · token_verified=",
+								String(writeDiagnostic.claimEmailVerified ?? "unknown"),
+								" · provider=",
+								writeDiagnostic.providerId ?? "unknown",
+								" · token_refreshed=",
+								String(writeDiagnostic.tokenRefreshed ?? false),
+								" · admin_list=",
+								String(writeDiagnostic.isBootstrappedAdmin ?? false),
+								writeDiagnostic.docExists !== null && writeDiagnostic.docExists !== void 0 ? ` · doc_exists=${String(writeDiagnostic.docExists)}` : ""
+							]
+						})
+					]
+				})]
 			}),
 			formOpen && activeTab === "catalog" && /* @__PURE__ */ jsxs("form", {
 				onSubmit: handleSaveProduct,
@@ -4934,45 +5501,75 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 										]
 									}),
 									/* @__PURE__ */ jsxs("div", {
-										className: "grid grid-cols-2 gap-4",
-										children: [/* @__PURE__ */ jsxs("div", {
-											className: "space-y-1.5",
-											children: [/* @__PURE__ */ jsx("label", {
-												htmlFor: "prod-pub-year",
-												className: "block text-xs font-medium text-[#45423D]",
-												children: "Publication Year"
-											}), /* @__PURE__ */ jsx("input", {
-												id: "prod-pub-year",
-												type: "number",
-												min: "1800",
-												max: "2100",
-												value: form.publicationYearStr,
-												onChange: (e) => setForm({
-													...form,
-													publicationYearStr: e.target.value
-												}),
-												placeholder: "2026",
-												className: "w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
-											})]
-										}), /* @__PURE__ */ jsxs("div", {
-											className: "space-y-1.5",
-											children: [/* @__PURE__ */ jsx("label", {
-												htmlFor: "prod-publisher",
-												className: "block text-xs font-medium text-[#45423D]",
-												children: "Publisher Name"
-											}), /* @__PURE__ */ jsx("input", {
-												id: "prod-publisher",
-												type: "text",
-												maxLength: 120,
-												value: form.publisher,
-												onChange: (e) => setForm({
-													...form,
-													publisher: e.target.value
-												}),
-												placeholder: "h1 Publishing",
-												className: "w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
-											})]
-										})]
+										className: "grid grid-cols-1 sm:grid-cols-3 gap-4",
+										children: [
+											/* @__PURE__ */ jsxs("div", {
+												className: "space-y-1.5",
+												children: [/* @__PURE__ */ jsx("label", {
+													htmlFor: "prod-pub-year",
+													className: "block text-xs font-medium text-[#45423D]",
+													children: "Publication Year"
+												}), /* @__PURE__ */ jsx("input", {
+													id: "prod-pub-year",
+													type: "number",
+													min: "1800",
+													max: "2100",
+													value: form.publicationYearStr,
+													onChange: (e) => setForm({
+														...form,
+														publicationYearStr: e.target.value
+													}),
+													placeholder: "2026",
+													className: "w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+												})]
+											}),
+											/* @__PURE__ */ jsxs("div", {
+												className: "space-y-1.5",
+												children: [/* @__PURE__ */ jsx("label", {
+													htmlFor: "prod-publisher",
+													className: "block text-xs font-medium text-[#45423D]",
+													children: "Publisher Name"
+												}), /* @__PURE__ */ jsx("input", {
+													id: "prod-publisher",
+													type: "text",
+													maxLength: 120,
+													value: form.publisher,
+													onChange: (e) => setForm({
+														...form,
+														publisher: e.target.value
+													}),
+													placeholder: "h1 Publishing",
+													className: "w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+												})]
+											}),
+											/* @__PURE__ */ jsxs("div", {
+												className: "space-y-1.5",
+												children: [
+													/* @__PURE__ */ jsx("label", {
+														htmlFor: "prod-language",
+														className: "block text-xs font-medium text-[#45423D]",
+														children: "Language"
+													}),
+													/* @__PURE__ */ jsx("input", {
+														id: "prod-language",
+														list: "h1-language-suggestions",
+														type: "text",
+														maxLength: 40,
+														value: form.language,
+														onChange: (e) => setForm({
+															...form,
+															language: e.target.value
+														}),
+														placeholder: "Auto-detect (e.g. English)",
+														className: "w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+													}),
+													/* @__PURE__ */ jsx("datalist", {
+														id: "h1-language-suggestions",
+														children: DEFAULT_LANGUAGES.map((lang) => /* @__PURE__ */ jsx("option", { value: lang }, lang))
+													})
+												]
+											})
+										]
 									}),
 									/* @__PURE__ */ jsxs("div", {
 										className: "grid grid-cols-3 gap-3",
@@ -5857,29 +6454,26 @@ var AdminPortal = ({ currentUser, isAdmin, authLoading, products, hasCloudProduc
 									}),
 									/* @__PURE__ */ jsx("p", {
 										className: "text-xs text-[#6B665D] leading-relaxed",
-										children: "Arrange the order in which active book categories appear down the Home page, then click Save All Changes to publish the live order."
+										children: "Arrange the order in which active book categories appear down the Home page, then click Save Category Order to publish immediately without touching other settings tabs."
 									}),
-									JSON.stringify(storefrontSettings.homeCategoryOrder || []) !== JSON.stringify(settingsForm.homeCategoryOrder || []) && /* @__PURE__ */ jsx("p", {
+									hasUnsavedCategoryOrder && /* @__PURE__ */ jsx("p", {
 										className: "text-[11px] font-medium text-amber-800 pt-0.5",
-										children: "Unsaved category order changes — click Save All Changes to update the live site."
+										children: "Unsaved category order changes — click Save Category Order to publish."
 									})
 								]
 							}), /* @__PURE__ */ jsxs("div", {
 								className: "flex flex-wrap items-center gap-2.5 shrink-0",
 								children: [/* @__PURE__ */ jsxs("button", {
 									type: "button",
-									disabled: savingAll,
-									onClick: () => void saveAllStorefront(),
-									className: `inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${JSON.stringify(storefrontSettings.homeCategoryOrder || []) !== JSON.stringify(settingsForm.homeCategoryOrder || []) ? "bg-[#B83B28] hover:bg-[#9E3120] text-white" : "bg-[#161615] hover:bg-[#2F2D2A] text-white"}`,
-									children: [/* @__PURE__ */ jsx(Check, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ jsx("span", { children: savingAll ? "Saving All..." : "Save All Changes" })]
+									disabled: savingOrder || savingAll,
+									onClick: () => void saveCategoryOrderOnly(),
+									className: `inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${hasUnsavedCategoryOrder ? "bg-[#B83B28] hover:bg-[#9E3120] text-white" : "bg-[#161615] hover:bg-[#2F2D2A] text-white"}`,
+									children: [/* @__PURE__ */ jsx(Check, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ jsx("span", { children: savingOrder ? "Saving Order..." : "Save Category Order" })]
 								}), settingsForm.homeCategoryOrder.length > 0 && /* @__PURE__ */ jsx("button", {
 									type: "button",
-									disabled: savingAll,
-									onClick: () => void saveAllStorefront({
-										homeCategoryOrder: [],
-										successMessage: "Homepage book category order reset to default."
-									}),
-									className: "px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer",
+									disabled: savingOrder || savingAll,
+									onClick: () => void saveCategoryOrderOnly([], "Homepage book category order reset to default."),
+									className: "px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer disabled:opacity-60",
 									children: "Reset Default"
 								})]
 							})]
@@ -8080,10 +8674,10 @@ var AuthorsPage = ({ books, selectedAuthorSlug, storefrontSettings, onSelectAuth
 					]
 				}), /* @__PURE__ */ jsx("div", {
 					className: "lg:col-span-5",
-					children: activeAuthor.books[0] && /* @__PURE__ */ jsxs("button", {
-						type: "button",
-						onClick: () => onSelectBook(activeAuthor.books[0]),
-						className: "w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
+					children: activeAuthor.books[0] && /* @__PURE__ */ jsxs("a", {
+						href: `/books/${getBookSlug(activeAuthor.books[0])}`,
+						onClick: (e) => onSelectBook(activeAuthor.books[0], e),
+						className: "block w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
 						children: [/* @__PURE__ */ jsx("div", {
 							className: "aspect-[3/4] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-300 group-hover:-translate-y-0.5",
 							children: /* @__PURE__ */ jsx(BookImage, {
@@ -8119,9 +8713,9 @@ var AuthorsPage = ({ books, selectedAuthorSlug, storefrontSettings, onSelectAuth
 					className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8",
 					children: activeAuthor.books.map((book) => /* @__PURE__ */ jsx("article", {
 						className: "group",
-						children: /* @__PURE__ */ jsxs("button", {
-							type: "button",
-							onClick: () => onSelectBook(book),
+						children: /* @__PURE__ */ jsxs("a", {
+							href: `/books/${getBookSlug(book)}`,
+							onClick: (e) => onSelectBook(book, e),
 							className: "w-full text-left flex flex-col justify-between h-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
 							children: [/* @__PURE__ */ jsxs("div", { children: [
 								/* @__PURE__ */ jsx("div", {
@@ -8793,7 +9387,17 @@ var BookCoverHero = ({ book, storefrontSettings, showcaseBooks, activeShowcaseIn
 								/* @__PURE__ */ jsxs("div", {
 									className: `hero-fade-in-delay-3 ${isCarouselCard ? "pt-1 flex flex-wrap items-center gap-2.5" : "pt-2 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3"}`,
 									children: [
-										/* @__PURE__ */ jsxs("button", {
+										primaryActionMode === "open-book" ? /* @__PURE__ */ jsxs("a", {
+											href: `/books/${getBookSlug(book)}`,
+											onClick: (e) => onExploreBook(book, e),
+											style: {
+												backgroundColor: palette.accentFill,
+												color: palette.accentText,
+												borderColor: palette.accentBorder
+											},
+											className: `group ${isCarouselCard ? "min-h-[42px] px-4 py-2 text-xs sm:text-sm" : "min-h-[48px] px-6 py-3 text-sm"} rounded-lg border backdrop-blur-md font-semibold inline-flex items-center justify-center sm:justify-start gap-2 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white`,
+											children: [/* @__PURE__ */ jsx("span", { children: heroExploreLabel }), /* @__PURE__ */ jsx(ArrowRight, { className: "w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" })]
+										}) : /* @__PURE__ */ jsxs("button", {
 											type: "button",
 											onClick: handlePrimaryExplore,
 											style: {
@@ -9112,21 +9716,37 @@ var BookCoverHero = ({ book, storefrontSettings, showcaseBooks, activeShowcaseIn
 var BooksIndexPage = ({ books, loading, onSelectBook }) => {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [sortMode, setSortMode] = useState("alpha-asc");
+	const [selectedLanguage, setSelectedLanguage] = useState("All");
 	const [selectedLetter, setSelectedLetter] = useState("All");
+	const availableLanguages = useMemo(() => {
+		const counts = /* @__PURE__ */ new Map();
+		for (const book of books) {
+			const lang = resolveBookLanguage(book);
+			counts.set(lang, (counts.get(lang) || 0) + 1);
+		}
+		return Array.from(counts.entries()).map(([name, count]) => ({
+			name,
+			count
+		})).sort((a, b) => a.name.localeCompare(b.name));
+	}, [books]);
+	const booksMatchingLanguage = useMemo(() => {
+		if (selectedLanguage === "All") return books;
+		return books.filter((book) => resolveBookLanguage(book).toLowerCase() === selectedLanguage.toLowerCase());
+	}, [books, selectedLanguage]);
 	const availableLetters = useMemo(() => {
 		const letters = /* @__PURE__ */ new Set();
-		for (const book of books) {
+		for (const book of booksMatchingLanguage) {
 			const first = book.title.trim().charAt(0).toUpperCase();
 			if (/[A-Z]/.test(first)) letters.add(first);
 		}
 		return Array.from(letters).sort((a, b) => a.localeCompare(b));
-	}, [books]);
+	}, [booksMatchingLanguage]);
 	const displayedBooks = useMemo(() => {
 		const q = searchQuery.trim().toLowerCase();
-		return [...books.filter((book) => {
+		return [...booksMatchingLanguage.filter((book) => {
 			const first = book.title.trim().charAt(0).toUpperCase();
 			const letterMatch = selectedLetter === "All" || first === selectedLetter;
-			const queryMatch = !q || book.title.toLowerCase().includes(q) || book.author && book.author.toLowerCase().includes(q) || book.category.toLowerCase().includes(q);
+			const queryMatch = !q || book.title.toLowerCase().includes(q) || book.author && book.author.toLowerCase().includes(q) || book.category.toLowerCase().includes(q) || resolveBookLanguage(book).toLowerCase().includes(q);
 			return letterMatch && queryMatch;
 		})].sort((a, b) => {
 			if (sortMode === "alpha-asc") return a.title.localeCompare(b.title, void 0, { sensitivity: "base" });
@@ -9136,7 +9756,7 @@ var BooksIndexPage = ({ books, loading, onSelectBook }) => {
 			return a.title.localeCompare(b.title, void 0, { sensitivity: "base" });
 		});
 	}, [
-		books,
+		booksMatchingLanguage,
 		searchQuery,
 		selectedLetter,
 		sortMode
@@ -9168,36 +9788,60 @@ var BooksIndexPage = ({ books, loading, onSelectBook }) => {
 					]
 				}), /* @__PURE__ */ jsxs("div", {
 					className: "flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto",
-					children: [/* @__PURE__ */ jsxs("div", {
-						className: "relative w-full sm:w-64",
-						children: [/* @__PURE__ */ jsx(Search, { className: "w-4 h-4 text-[#8A8479] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" }), /* @__PURE__ */ jsx("input", {
-							type: "search",
-							value: searchQuery,
-							onChange: (e) => setSearchQuery(e.target.value),
-							placeholder: "Search titles or authors...",
-							"aria-label": "Search all publications",
-							className: "w-full pl-9 pr-3.5 h-10 text-sm bg-white border border-[#D8D3C8] rounded-lg text-[#161615] placeholder:text-[#8A8479] focus:outline-none focus:ring-2 focus:ring-[#161615]"
-						})]
-					}), /* @__PURE__ */ jsxs("select", {
-						value: sortMode,
-						onChange: (e) => setSortMode(e.target.value),
-						"aria-label": "Sort publications",
-						className: "h-10 px-3 text-xs sm:text-sm font-medium bg-white border border-[#D8D3C8] rounded-lg text-[#161615] focus:outline-none focus:ring-2 focus:ring-[#161615]",
-						children: [
-							/* @__PURE__ */ jsx("option", {
-								value: "alpha-asc",
-								children: "Title: A – Z"
-							}),
-							/* @__PURE__ */ jsx("option", {
-								value: "alpha-desc",
-								children: "Title: Z – A"
-							}),
-							/* @__PURE__ */ jsx("option", {
-								value: "year-desc",
-								children: "Publication Year: Newest"
-							})
-						]
-					})]
+					children: [
+						/* @__PURE__ */ jsxs("div", {
+							className: "relative w-full sm:w-64",
+							children: [/* @__PURE__ */ jsx(Search, { className: "w-4 h-4 text-[#8A8479] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" }), /* @__PURE__ */ jsx("input", {
+								type: "search",
+								value: searchQuery,
+								onChange: (e) => setSearchQuery(e.target.value),
+								placeholder: "Search titles or authors...",
+								"aria-label": "Search all publications",
+								className: "w-full pl-9 pr-3.5 h-10 text-sm bg-white border border-[#D8D3C8] rounded-lg text-[#161615] placeholder:text-[#8A8479] focus:outline-none focus:ring-2 focus:ring-[#161615]"
+							})]
+						}),
+						/* @__PURE__ */ jsxs("select", {
+							value: sortMode,
+							onChange: (e) => setSortMode(e.target.value),
+							"aria-label": "Sort publications",
+							className: "h-10 px-3 text-xs sm:text-sm font-medium bg-white border border-[#D8D3C8] rounded-lg text-[#161615] focus:outline-none focus:ring-2 focus:ring-[#161615]",
+							children: [
+								/* @__PURE__ */ jsx("option", {
+									value: "alpha-asc",
+									children: "Title: A – Z"
+								}),
+								/* @__PURE__ */ jsx("option", {
+									value: "alpha-desc",
+									children: "Title: Z – A"
+								}),
+								/* @__PURE__ */ jsx("option", {
+									value: "year-desc",
+									children: "Publication Year: Newest"
+								})
+							]
+						}),
+						/* @__PURE__ */ jsxs("select", {
+							value: selectedLanguage,
+							onChange: (e) => {
+								setSelectedLanguage(e.target.value);
+								setSelectedLetter("All");
+							},
+							"aria-label": "Filter publications by language",
+							className: "h-10 px-3 text-xs sm:text-sm font-medium bg-white border border-[#D8D3C8] rounded-lg text-[#161615] focus:outline-none focus:ring-2 focus:ring-[#161615]",
+							children: [/* @__PURE__ */ jsx("option", {
+								value: "All",
+								children: "All Languages"
+							}), availableLanguages.map((lang) => /* @__PURE__ */ jsxs("option", {
+								value: lang.name,
+								children: [
+									lang.name,
+									" (",
+									lang.count,
+									")"
+								]
+							}, lang.name))]
+						})
+					]
 				})]
 			}),
 			availableLetters.length > 1 && /* @__PURE__ */ jsxs("div", {
@@ -9228,12 +9872,13 @@ var BooksIndexPage = ({ books, loading, onSelectBook }) => {
 					}),
 					/* @__PURE__ */ jsx("p", {
 						className: "text-sm text-[#6B665D]",
-						children: "Clear your search or starting letter filter to view all publications."
+						children: "Clear your search, language, or starting letter filter to view all publications."
 					}),
 					/* @__PURE__ */ jsx("button", {
 						type: "button",
 						onClick: () => {
 							setSearchQuery("");
+							setSelectedLanguage("All");
 							setSelectedLetter("All");
 						},
 						className: "px-4 py-2 text-xs font-medium bg-[#161615] text-white rounded-lg cursor-pointer",
@@ -9244,9 +9889,9 @@ var BooksIndexPage = ({ books, loading, onSelectBook }) => {
 				className: "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8 sm:gap-x-7 sm:gap-y-11",
 				children: displayedBooks.map((book) => /* @__PURE__ */ jsx("article", {
 					className: "group flex flex-col justify-between",
-					children: /* @__PURE__ */ jsxs("button", {
-						type: "button",
-						onClick: () => onSelectBook(book),
+					children: /* @__PURE__ */ jsxs("a", {
+						href: `/books/${getBookSlug(book)}`,
+						onClick: (e) => onSelectBook(book, e),
 						className: "w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
 						children: [/* @__PURE__ */ jsxs("div", {
 							className: "w-full",
@@ -9359,9 +10004,9 @@ var CategoryCarousel = ({ category, books, onSelectBook }) => {
 			className: "flex gap-4 sm:gap-6 overflow-x-auto no-scrollbar snap-x snap-proximity md:snap-mandatory overscroll-x-contain touch-pan-x pb-2",
 			children: books.map((book) => /* @__PURE__ */ jsx("article", {
 				className: "snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-[31%] lg:w-[23.5%] flex flex-col justify-between group",
-				children: /* @__PURE__ */ jsxs("button", {
-					type: "button",
-					onClick: () => onSelectBook(book),
+				children: /* @__PURE__ */ jsxs("a", {
+					href: `/books/${getBookSlug(book)}`,
+					onClick: (e) => onSelectBook(book, e),
 					className: "w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
 					children: [/* @__PURE__ */ jsxs("div", {
 						className: "w-full",
@@ -9924,10 +10569,10 @@ var ProductPage = ({ product, relatedBooks, storefrontSettings, onMorePublicatio
 						})]
 					}), /* @__PURE__ */ jsx("div", {
 						className: "flex gap-4 overflow-x-auto no-scrollbar snap-x snap-proximity md:snap-mandatory overscroll-x-contain touch-pan-x sm:grid sm:grid-cols-3 sm:gap-6",
-						children: relatedBooks.slice(0, 3).map((item) => /* @__PURE__ */ jsxs("button", {
-							type: "button",
-							onClick: () => onSelectBook(item),
-							className: "snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl",
+						children: relatedBooks.slice(0, 3).map((item) => /* @__PURE__ */ jsxs("a", {
+							href: `/books/${getBookSlug(item)}`,
+							onClick: (e) => onSelectBook(item, e),
+							className: "snap-start shrink-0 w-[56vw] max-w-[230px] sm:max-w-none sm:w-auto text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl block",
 							children: [
 								/* @__PURE__ */ jsx("div", {
 									className: "aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#F3F1EC] border border-[#E5E1D8] mb-3 transition-transform duration-200 group-hover:-translate-y-0.5",
@@ -10375,18 +11020,38 @@ function trackPageView({ path, title, view, book, authorSlug }) {
 	if (authorSlug) payload.author_slug = authorSlug;
 	window.dataLayer.push(payload);
 }
-function trackBookSelect({ book, currentView, sourceSurface }) {
-	if (typeof window === "undefined") return;
-	if (currentView === "admin" || isAdminAnalyticsPath(window.location.pathname)) return;
+function trackBookSelect({ book, currentView, sourceSurface, onComplete }) {
+	if (typeof window === "undefined") {
+		onComplete?.();
+		return;
+	}
+	let done = false;
+	const finish = () => {
+		if (done) return;
+		done = true;
+		onComplete?.();
+	};
+	if (currentView === "admin" || isAdminAnalyticsPath(window.location.pathname)) {
+		finish();
+		return;
+	}
 	ensureGtmInitialized();
 	window.dataLayer = window.dataLayer || [];
+	const timer = onComplete ? window.setTimeout(finish, 140) : void 0;
 	window.dataLayer.push({
 		event: "select_book",
 		item_id: book.id,
 		item_name: book.title,
 		item_category: book.category,
 		author_name: book.author?.trim() || "h1 Editorial",
-		source_surface: sourceSurface || currentView
+		source_surface: sourceSurface || currentView,
+		...onComplete ? {
+			eventCallback: () => {
+				if (timer !== void 0) window.clearTimeout(timer);
+				finish();
+			},
+			eventTimeout: 120
+		} : {}
 	});
 }
 // src/App.tsx
@@ -10738,27 +11403,32 @@ function App({ initialPath, initialData } = {}) {
 			behavior: "smooth"
 		});
 	};
-	const handleSelectBook = (book, scrollToDetails = false, sourceSurface) => {
-		trackBookSelect({
-			book,
-			currentView: view,
-			sourceSurface
-		});
+	const handleSelectBook = (book, scrollToDetails = false, sourceSurface, event) => {
 		const slug = getBookSlug(book);
+		const targetUrl = scrollToDetails ? `/books/${slug}#book-details` : `/books/${slug}`;
+		if (Boolean(event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0))) {
+			trackBookSelect({
+				book,
+				currentView: view,
+				sourceSurface
+			});
+			return;
+		}
+		if (event) event.preventDefault();
+		if (typeof window !== "undefined") {
+			trackBookSelect({
+				book,
+				currentView: view,
+				sourceSurface,
+				onComplete: () => {
+					window.location.assign(targetUrl);
+				}
+			});
+			return;
+		}
 		setSelectedBookSlug(slug);
 		setView("product");
 		pushAppUrl(`/books/${slug}`);
-		if (scrollToDetails) window.setTimeout(() => {
-			const el = document.getElementById("book-details");
-			if (el) el.scrollIntoView({
-				behavior: "smooth",
-				block: "start"
-			});
-		}, 120);
-		else window.scrollTo({
-			top: 0,
-			behavior: "smooth"
-		});
 	};
 	const handleMeetAuthor = (book) => {
 		const slug = slugifyAuthorName(book.author?.trim() || "h1 Editorial");
@@ -10835,7 +11505,7 @@ function App({ initialPath, initialData } = {}) {
 							onSelectShowcaseIndex: setHomeShowcaseIndex,
 							primaryActionMode: "open-book",
 							variant: "carousel",
-							onExploreBook: (book) => handleSelectBook(book, false, "hero_carousel"),
+							onExploreBook: (book, e) => handleSelectBook(book, false, "hero_carousel", e),
 							onMeetAuthor: handleMeetAuthor,
 							onMorePublications: () => handleNavigate("books")
 						})
@@ -10900,7 +11570,7 @@ function App({ initialPath, initialData } = {}) {
 						}) : groupedByCategory.map(([catName, catBooks]) => /* @__PURE__ */ jsx(CategoryCarousel, {
 							category: catName,
 							books: catBooks,
-							onSelectBook: (book) => handleSelectBook(book, false, "category_carousel")
+							onSelectBook: (book, e) => handleSelectBook(book, false, "category_carousel", e)
 						}, catName))
 					}),
 					homeNewsletterData && homeNewsletterData.position === "bottom" && /* @__PURE__ */ jsx("section", {
@@ -10953,7 +11623,7 @@ function App({ initialPath, initialData } = {}) {
 				children: /* @__PURE__ */ jsx(BooksIndexPage, {
 					books: activeStorefrontBooks,
 					loading: catalogLoading,
-					onSelectBook: (book) => handleSelectBook(book, false, "books_index")
+					onSelectBook: (book, e) => handleSelectBook(book, false, "books_index", e)
 				})
 			}),
 			(view === "contact" || view === "authors" || view === "author") && /* @__PURE__ */ jsx("div", {
@@ -10964,7 +11634,7 @@ function App({ initialPath, initialData } = {}) {
 					storefrontSettings,
 					onSelectAuthor: handleSelectAuthorName,
 					onBackToAuthors: () => handleNavigate("contact"),
-					onSelectBook: (book) => handleSelectBook(book, false, "author_profile"),
+					onSelectBook: (book, e) => handleSelectBook(book, false, "author_profile", e),
 					onNavigate: handleNavigate
 				})
 			}),
@@ -11004,7 +11674,7 @@ function App({ initialPath, initialData } = {}) {
 					storefrontSettings,
 					onMorePublications: () => handleNavigate("books"),
 					onMeetAuthor: handleMeetAuthor,
-					onSelectBook: (book) => handleSelectBook(book, false, "related_books")
+					onSelectBook: (book, e) => handleSelectBook(book, false, "related_books", e)
 				})
 			}),
 			view === "product" && !selectedBook && /* @__PURE__ */ jsx("main", {

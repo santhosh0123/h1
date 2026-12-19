@@ -44,6 +44,11 @@
           "description": "Author or editor name",
           "maxLength": 120
         },
+        "language": {
+          "type": "string",
+          "description": "Publication language (e.g. English, Malayalam, Hindi)",
+          "maxLength": 40
+        },
         "isbn": {
           "type": "string",
           "description": "ISBN identifier",

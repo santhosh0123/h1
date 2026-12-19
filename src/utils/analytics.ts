@@ -106,20 +106,36 @@ export interface TrackBookSelectParams {
   book: BookProduct;
   currentView: AppView;
   sourceSurface?: string;
+  onComplete?: () => void;
 }
 
 export function trackBookSelect({
   book,
   currentView,
   sourceSurface,
+  onComplete,
 }: TrackBookSelectParams): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') {
+    onComplete?.();
+    return;
+  }
+
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    onComplete?.();
+  };
+
   if (currentView === 'admin' || isAdminAnalyticsPath(window.location.pathname)) {
+    finish();
     return;
   }
 
   ensureGtmInitialized();
   window.dataLayer = window.dataLayer || [];
+
+  const timer = onComplete ? window.setTimeout(finish, 140) : undefined;
   window.dataLayer.push({
     event: 'select_book',
     item_id: book.id,
@@ -127,5 +143,14 @@ export function trackBookSelect({
     item_category: book.category,
     author_name: book.author?.trim() || 'h1 Editorial',
     source_surface: sourceSurface || currentView,
+    ...(onComplete
+      ? {
+          eventCallback: () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+            finish();
+          },
+          eventTimeout: 120,
+        }
+      : {}),
   });
 }

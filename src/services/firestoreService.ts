@@ -358,6 +358,7 @@ export interface ProductInput {
   images: string[];
   isActive: boolean;
   author?: string;
+  language?: string;
   isbn?: string;
   format?: string;
   pages?: number;
@@ -416,6 +417,9 @@ function buildValidatedPayload(input: ProductInput) {
 
   if (input.author && input.author.trim()) {
     payload.author = input.author.trim().slice(0, 120);
+  }
+  if (input.language && input.language.trim()) {
+    payload.language = input.language.trim().slice(0, 40);
   }
   if (input.isbn && input.isbn.trim()) {
     payload.isbn = input.isbn.trim().slice(0, 40);
@@ -588,10 +592,354 @@ export async function fetchStorefrontSettings(): Promise<StorefrontSettings> {
   }
 }
 
-export async function saveStorefrontSettings(
-  input: Omit<StorefrontSettings, 'updatedAt'>
-): Promise<StorefrontSettings> {
-  const path = 'settings/storefront';
+export interface StorefrontWriteDiagnostic {
+  source: 'preflight' | 'auth' | 'firestore';
+  operation: 'create' | 'update' | 'write';
+  path: string;
+  message: string;
+  failingField?: string;
+  authEmail?: string | null;
+  emailVerified?: boolean;
+  claimEmailVerified?: boolean | null;
+  providerId?: string | null;
+  tokenRefreshed?: boolean;
+  isBootstrappedAdmin?: boolean;
+  docExists?: boolean | null;
+  databaseId?: string;
+}
+
+export class StorefrontSaveError extends Error {
+  diagnostic: StorefrontWriteDiagnostic;
+
+  constructor(message: string, diagnostic: StorefrontWriteDiagnostic) {
+    super(message);
+    this.name = 'StorefrontSaveError';
+    this.diagnostic = diagnostic;
+  }
+}
+
+const FOOTER_TARGET_RULES_RE =
+  /^(home|books|authors|news|about|contact|terms|https?:\/\/.*|mailto:[^\s@<>]+@[^\s@<>]+\..*|\/|\/[^/].*)$/;
+const SAFE_HTTP_URL_RE = /^https?:\/\/.*/;
+
+const ALLOWED_STOREFRONT_KEYS = new Set<string>([
+  'directBagEnabled', 'amazonEnabled', 'amazonLabel', 'amazonUrlTemplate',
+  'secondaryEnabled', 'secondaryLabel', 'secondaryUrlTemplate',
+  'contactEmail', 'instagramUrl', 'twitterUrl', 'youtubeUrl',
+  'instagramEnabled', 'twitterEnabled', 'youtubeEnabled',
+  'facebookEnabled', 'facebookUrl', 'linkedinEnabled', 'linkedinUrl',
+  'threadsEnabled', 'threadsUrl', 'tiktokEnabled', 'tiktokUrl',
+  'pinterestEnabled', 'pinterestUrl', 'mastodonEnabled', 'mastodonUrl',
+  'heroStyle', 'heroScrim', 'heroExploreLabel', 'heroExploreAction',
+  'heroShowAuthorBtn', 'heroAuthorBtnLabel', 'heroShowMoreBtn', 'heroMoreBtnLabel',
+  'heroShowMeta', 'heroShowDescription',
+  'carouselBookIds', 'homeCategoryOrder',
+  'homeNewsletterEnabled', 'homeNewsletterEyebrow', 'homeNewsletterTitle',
+  'homeNewsletterDescription', 'homeNewsletterCtaLabel', 'homeNewsletterNewsId', 'homeNewsletterPosition',
+  'footerBrandTitle', 'footerTagline', 'footerShowNav', 'footerNavLinks',
+  'footerShowColumns', 'footerColumns', 'footerShowSocial', 'footerCopyright',
+  'termsEnabled', 'termsRequiredForNewUsers', 'termsTitle', 'termsContent',
+  'termsVersion', 'termsUpdatedDate',
+  'updatedAt',
+]);
+
+function normalizeHomeCategoryOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .map((cat) => String(cat ?? '').trim().slice(0, 80))
+        .filter(Boolean)
+    )
+  ).slice(0, 25);
+}
+
+function validateHomeCategoryOrderRule(order: string[]): { field: string; message: string } | null {
+  if (!Array.isArray(order)) {
+    return { field: 'homeCategoryOrder', message: 'Category order must be a list of category names.' };
+  }
+  if (order.length > 25) {
+    return { field: 'homeCategoryOrder', message: 'Category order supports at most 25 categories.' };
+  }
+  for (let i = 0; i < order.length; i += 1) {
+    const item = order[i];
+    if (typeof item !== 'string' || item.length < 1 || item.length > 80) {
+      return {
+        field: `homeCategoryOrder[${i}]`,
+        message: `Category label #${i + 1} must be between 1 and 80 characters.`,
+      };
+    }
+  }
+  return null;
+}
+
+function validateStorefrontPayloadAgainstRules(
+  payload: Record<string, unknown>
+): { field: string; message: string } | null {
+  const keys = Object.keys(payload);
+  for (const key of keys) {
+    if (!ALLOWED_STOREFRONT_KEYS.has(key)) {
+      return {
+        field: key,
+        message: `Unexpected field "${key}" is not allowed by Firestore security rules.`,
+      };
+    }
+  }
+
+  const requiredKeys = [
+    'directBagEnabled',
+    'amazonEnabled',
+    'amazonLabel',
+    'amazonUrlTemplate',
+    'secondaryEnabled',
+    'secondaryLabel',
+    'secondaryUrlTemplate',
+    'updatedAt',
+  ];
+  for (const req of requiredKeys) {
+    if (!(req in payload)) {
+      return { field: req, message: `Required field "${req}" is missing.` };
+    }
+  }
+
+  if (typeof payload.amazonLabel !== 'string' || payload.amazonLabel.length < 1 || payload.amazonLabel.length > 80) {
+    return { field: 'amazonLabel', message: 'Primary retailer label must be 1–80 characters.' };
+  }
+  if (typeof payload.secondaryLabel !== 'string' || payload.secondaryLabel.length < 1 || payload.secondaryLabel.length > 80) {
+    return { field: 'secondaryLabel', message: 'Secondary retailer label must be 1–80 characters.' };
+  }
+  if (typeof payload.amazonUrlTemplate !== 'string' || payload.amazonUrlTemplate.length > 600) {
+    return { field: 'amazonUrlTemplate', message: 'Primary retailer URL template must be 600 characters or fewer.' };
+  }
+  if (typeof payload.secondaryUrlTemplate !== 'string' || payload.secondaryUrlTemplate.length > 600) {
+    return { field: 'secondaryUrlTemplate', message: 'Secondary retailer URL template must be 600 characters or fewer.' };
+  }
+
+  const socialUrlFields = [
+    'instagramUrl', 'twitterUrl', 'youtubeUrl', 'facebookUrl', 'linkedinUrl',
+    'threadsUrl', 'tiktokUrl', 'pinterestUrl', 'mastodonUrl',
+  ];
+  for (const field of socialUrlFields) {
+    const val = payload[field];
+    if (val !== undefined && val !== '') {
+      if (typeof val !== 'string' || val.length > 600 || !SAFE_HTTP_URL_RE.test(val)) {
+        return { field, message: `${field} must start with http:// or https:// and be 600 characters or fewer.` };
+      }
+    }
+  }
+
+  const orderErr = validateHomeCategoryOrderRule(payload.homeCategoryOrder as string[]);
+  if (orderErr) return orderErr;
+
+  if (Array.isArray(payload.carouselBookIds)) {
+    if (payload.carouselBookIds.length > 10) {
+      return { field: 'carouselBookIds', message: 'Hero carousel supports at most 10 books.' };
+    }
+    if (payload.carouselBookIds.length > 0) {
+      const first = payload.carouselBookIds[0];
+      if (typeof first !== 'string' || first.length < 1 || first.length > 128) {
+        return { field: 'carouselBookIds[0]', message: 'First carousel book ID must be 1–128 characters.' };
+      }
+    }
+  }
+
+  if (Array.isArray(payload.footerNavLinks)) {
+    if (payload.footerNavLinks.length > 10) {
+      return { field: 'footerNavLinks', message: 'Footer navigation supports at most 10 links.' };
+    }
+    if (payload.footerNavLinks.length > 0) {
+      const first = payload.footerNavLinks[0] as Record<string, unknown>;
+      if (
+        !first ||
+        typeof first.label !== 'string' ||
+        first.label.length < 1 ||
+        first.label.length > 60
+      ) {
+        return { field: 'footerNavLinks[0].label', message: 'First footer link label must be 1–60 characters.' };
+      }
+      if (
+        typeof first.target !== 'string' ||
+        first.target.length < 1 ||
+        first.target.length > 300 ||
+        !FOOTER_TARGET_RULES_RE.test(first.target)
+      ) {
+        return {
+          field: 'footerNavLinks[0].target',
+          message: `Footer link target "${String(first.target ?? '')}" does not match allowed page keys, paths, mailto:, or http(s) URLs.`,
+        };
+      }
+    }
+  }
+
+  if (Array.isArray(payload.footerColumns)) {
+    if (payload.footerColumns.length > 4) {
+      return { field: 'footerColumns', message: 'Footer supports at most 4 editorial columns.' };
+    }
+    if (payload.footerColumns.length > 0) {
+      const first = payload.footerColumns[0] as Record<string, unknown>;
+      if (
+        !first ||
+        typeof first.heading !== 'string' ||
+        first.heading.length > 80 ||
+        typeof first.body !== 'string' ||
+        first.body.length > 400
+      ) {
+        return {
+          field: 'footerColumns[0]',
+          message: 'First footer column heading must be ≤ 80 chars and body ≤ 400 chars.',
+        };
+      }
+    }
+  }
+
+  if (typeof payload.termsTitle !== 'string' || payload.termsTitle.length < 1 || payload.termsTitle.length > 160) {
+    return { field: 'termsTitle', message: 'Terms title must be 1–160 characters.' };
+  }
+  if (typeof payload.termsContent !== 'string' || payload.termsContent.length < 1 || payload.termsContent.length > 15000) {
+    return { field: 'termsContent', message: 'Terms content must be 1–15,000 characters.' };
+  }
+  if (
+    typeof payload.termsVersion !== 'number' ||
+    !Number.isInteger(payload.termsVersion) ||
+    payload.termsVersion < 1 ||
+    payload.termsVersion > 10000
+  ) {
+    return { field: 'termsVersion', message: 'Terms version must be a whole number between 1 and 10,000.' };
+  }
+
+  return null;
+}
+
+interface VerifiedAdminContext {
+  user: User;
+  tokenRefreshed: boolean;
+  claimEmail: string | null;
+  claimEmailVerified: boolean | null;
+  providerId: string | null;
+  isBootstrappedAdmin: boolean;
+}
+
+async function refreshAndVerifyAdminAuth(
+  operation: 'create' | 'update' | 'write',
+  path: string
+): Promise<VerifiedAdminContext> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new StorefrontSaveError('Please sign in with a verified Admin account before saving.', {
+      source: 'auth',
+      operation,
+      path,
+      message: 'No active Firebase Auth session was found.',
+      authEmail: null,
+      emailVerified: false,
+      claimEmailVerified: null,
+      providerId: null,
+      tokenRefreshed: false,
+      isBootstrappedAdmin: false,
+    });
+  }
+
+  let tokenRefreshed = false;
+  try {
+    await currentUser.getIdToken(true);
+    tokenRefreshed = true;
+  } catch {
+    tokenRefreshed = false;
+  }
+
+  let claimEmail: string | null = currentUser.email ?? null;
+  let claimEmailVerified: boolean | null = currentUser.emailVerified;
+  let providerId: string | null = currentUser.providerData[0]?.providerId ?? null;
+  try {
+    const tokenResult = await currentUser.getIdTokenResult(false);
+    claimEmail = typeof tokenResult.claims.email === 'string' ? tokenResult.claims.email : claimEmail;
+    claimEmailVerified =
+      typeof tokenResult.claims.email_verified === 'boolean'
+        ? tokenResult.claims.email_verified
+        : claimEmailVerified;
+    providerId = tokenResult.signInProvider ?? providerId;
+  } catch {
+    // Keep currentUser snapshot fields
+  }
+
+  const bootstrapped = isBootstrappedAdminEmail(claimEmail ?? currentUser.email);
+
+  if (!currentUser.emailVerified || claimEmailVerified !== true) {
+    throw new StorefrontSaveError(
+      'Your sign-in token does not have a verified email claim. Please sign out and sign back in with Google.',
+      {
+        source: 'auth',
+        operation,
+        path,
+        message: 'Refreshed Auth ID token email_verified claim is not true.',
+        authEmail: claimEmail ?? currentUser.email ?? null,
+        emailVerified: currentUser.emailVerified,
+        claimEmailVerified,
+        providerId,
+        tokenRefreshed,
+        isBootstrappedAdmin: bootstrapped,
+      }
+    );
+  }
+
+  return {
+    user: currentUser,
+    tokenRefreshed,
+    claimEmail,
+    claimEmailVerified,
+    providerId,
+    isBootstrappedAdmin: bootstrapped,
+  };
+}
+
+function throwStorefrontFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string,
+  ctx: VerifiedAdminContext,
+  docExists: boolean | null
+): never {
+  const errMessage = error instanceof Error ? error.message : String(error);
+  const errInfo = {
+    error: errMessage,
+    authInfo: {
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  const op: 'create' | 'update' | 'write' =
+    operationType === OperationType.CREATE
+      ? 'create'
+      : operationType === OperationType.UPDATE
+      ? 'update'
+      : 'write';
+  throw new StorefrontSaveError(JSON.stringify(errInfo), {
+    source: 'firestore',
+    operation: op,
+    path,
+    message: errMessage,
+    authEmail: ctx.claimEmail ?? auth.currentUser?.email ?? null,
+    emailVerified: auth.currentUser?.emailVerified ?? false,
+    claimEmailVerified: ctx.claimEmailVerified,
+    providerId: ctx.providerId,
+    tokenRefreshed: ctx.tokenRefreshed,
+    isBootstrappedAdmin: ctx.isBootstrappedAdmin,
+    docExists,
+  });
+}
+
+function buildStorefrontPayload(input: Omit<StorefrontSettings, 'updatedAt'>) {
   const cleanCarouselIds = Array.isArray(input.carouselBookIds)
     ? Array.from(
         new Set(
@@ -602,17 +950,9 @@ export async function saveStorefrontSettings(
       ).slice(0, 10)
     : [];
 
-  const cleanCategoryOrder = Array.isArray(input.homeCategoryOrder)
-    ? Array.from(
-        new Set(
-          input.homeCategoryOrder
-            .map((cat) => String(cat ?? '').trim().slice(0, 80))
-            .filter(Boolean)
-        )
-      ).slice(0, 25)
-    : [];
+  const cleanCategoryOrder = normalizeHomeCategoryOrder(input.homeCategoryOrder);
 
-  const payload = {
+  return {
     directBagEnabled: Boolean(input.directBagEnabled),
     amazonEnabled: Boolean(input.amazonEnabled),
     amazonLabel: (input.amazonLabel.trim() || 'Buy on Amazon').slice(0, 80),
@@ -690,78 +1030,307 @@ export async function saveStorefrontSettings(
     ).slice(0, 40),
     updatedAt: serverTimestamp(),
   };
+}
+
+export async function diagnoseStorefrontWriteAccess(
+  draftSettings: Omit<StorefrontSettings, 'updatedAt'>
+): Promise<StorefrontWriteDiagnostic> {
+  const path = 'settings/storefront';
+  const payload = buildStorefrontPayload(draftSettings);
+  const preflightErr = validateStorefrontPayloadAgainstRules(payload);
 
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) {
-    throw new Error('Please sign in with a verified Admin account before saving storefront settings.');
+  if (!currentUser) {
+    return {
+      source: 'auth',
+      operation: 'update',
+      path,
+      message: 'Not signed in.',
+      authEmail: null,
+      emailVerified: false,
+      claimEmailVerified: null,
+      providerId: null,
+      tokenRefreshed: false,
+      isBootstrappedAdmin: false,
+      docExists: null,
+    };
+  }
+
+  let tokenRefreshed = false;
+  try {
+    await currentUser.getIdToken(true);
+    tokenRefreshed = true;
+  } catch {
+    tokenRefreshed = false;
+  }
+
+  let claimEmail: string | null = currentUser.email ?? null;
+  let claimEmailVerified: boolean | null = currentUser.emailVerified;
+  let providerId: string | null = currentUser.providerData[0]?.providerId ?? null;
+  try {
+    const tokenResult = await currentUser.getIdTokenResult(false);
+    claimEmail = typeof tokenResult.claims.email === 'string' ? tokenResult.claims.email : claimEmail;
+    claimEmailVerified =
+      typeof tokenResult.claims.email_verified === 'boolean'
+        ? tokenResult.claims.email_verified
+        : claimEmailVerified;
+    providerId = tokenResult.signInProvider ?? providerId;
+  } catch {
+    // Keep fallback snapshot
+  }
+
+  let docExists: boolean | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'storefront'));
+    docExists = snap.exists();
+  } catch {
+    docExists = null;
+  }
+
+  const bootstrapped = isBootstrappedAdminEmail(claimEmail ?? currentUser.email);
+  if (preflightErr) {
+    return {
+      source: 'preflight',
+      operation: docExists ? 'update' : 'create',
+      path,
+      message: preflightErr.message,
+      failingField: preflightErr.field,
+      authEmail: claimEmail,
+      emailVerified: currentUser.emailVerified,
+      claimEmailVerified,
+      providerId,
+      tokenRefreshed,
+      isBootstrappedAdmin: bootstrapped,
+      docExists,
+    };
+  }
+
+  return {
+    source: claimEmailVerified === true ? 'firestore' : 'auth',
+    operation: docExists ? 'update' : 'create',
+    path,
+    message:
+      claimEmailVerified !== true
+        ? 'Refreshed token is missing email_verified = true.'
+        : 'Auth token claims and client payload checks passed.',
+    authEmail: claimEmail,
+    emailVerified: currentUser.emailVerified,
+    claimEmailVerified,
+    providerId,
+    tokenRefreshed,
+    isBootstrappedAdmin: bootstrapped,
+    docExists,
+  };
+}
+
+export async function saveHomeCategoryOrder(
+  order: string[],
+  fallbackSettings: Omit<StorefrontSettings, 'updatedAt'>
+): Promise<StorefrontSettings> {
+  const path = 'settings/storefront';
+  const cleanCategoryOrder = normalizeHomeCategoryOrder(order);
+  const preflightErr = validateHomeCategoryOrderRule(cleanCategoryOrder);
+  if (preflightErr) {
+    throw new StorefrontSaveError(preflightErr.message, {
+      source: 'preflight',
+      operation: 'update',
+      path,
+      message: preflightErr.message,
+      failingField: preflightErr.field,
+      authEmail: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? false,
+    });
+  }
+
+  const ctx = await refreshAndVerifyAdminAuth('update', path);
+  const docRef = doc(db, 'settings', 'storefront');
+
+  let docExists = false;
+  try {
+    const snap = await getDoc(docRef);
+    docExists = snap.exists();
+  } catch {
+    docExists = true;
+  }
+
+  if (!docExists) {
+    return saveStorefrontSettings({
+      ...fallbackSettings,
+      homeCategoryOrder: cleanCategoryOrder,
+    });
   }
 
   try {
-    await setDoc(doc(db, 'settings', 'storefront'), payload);
+    await updateDoc(docRef, {
+      homeCategoryOrder: cleanCategoryOrder,
+      updatedAt: serverTimestamp(),
+    });
     return {
-      directBagEnabled: payload.directBagEnabled,
-      amazonEnabled: payload.amazonEnabled,
-      amazonLabel: payload.amazonLabel,
-      amazonUrlTemplate: payload.amazonUrlTemplate,
-      secondaryEnabled: payload.secondaryEnabled,
-      secondaryLabel: payload.secondaryLabel,
-      secondaryUrlTemplate: payload.secondaryUrlTemplate,
-      contactEmail: payload.contactEmail,
-      instagramEnabled: payload.instagramEnabled,
-      instagramUrl: payload.instagramUrl,
-      twitterEnabled: payload.twitterEnabled,
-      twitterUrl: payload.twitterUrl,
-      youtubeEnabled: payload.youtubeEnabled,
-      youtubeUrl: payload.youtubeUrl,
-      facebookEnabled: payload.facebookEnabled,
-      facebookUrl: payload.facebookUrl,
-      linkedinEnabled: payload.linkedinEnabled,
-      linkedinUrl: payload.linkedinUrl,
-      threadsEnabled: payload.threadsEnabled,
-      threadsUrl: payload.threadsUrl,
-      tiktokEnabled: payload.tiktokEnabled,
-      tiktokUrl: payload.tiktokUrl,
-      pinterestEnabled: payload.pinterestEnabled,
-      pinterestUrl: payload.pinterestUrl,
-      mastodonEnabled: payload.mastodonEnabled,
-      mastodonUrl: payload.mastodonUrl,
-      heroStyle: payload.heroStyle,
-      heroScrim: payload.heroScrim,
-      heroExploreLabel: payload.heroExploreLabel,
-      heroExploreAction: payload.heroExploreAction,
-      heroShowAuthorBtn: payload.heroShowAuthorBtn,
-      heroAuthorBtnLabel: payload.heroAuthorBtnLabel,
-      heroShowMoreBtn: payload.heroShowMoreBtn,
-      heroMoreBtnLabel: payload.heroMoreBtnLabel,
-      heroShowMeta: payload.heroShowMeta,
-      heroShowDescription: payload.heroShowDescription,
-      carouselBookIds: payload.carouselBookIds,
-      homeCategoryOrder: payload.homeCategoryOrder,
-      homeNewsletterEnabled: payload.homeNewsletterEnabled,
-      homeNewsletterEyebrow: payload.homeNewsletterEyebrow,
-      homeNewsletterTitle: payload.homeNewsletterTitle,
-      homeNewsletterDescription: payload.homeNewsletterDescription,
-      homeNewsletterCtaLabel: payload.homeNewsletterCtaLabel,
-      homeNewsletterNewsId: payload.homeNewsletterNewsId,
-      homeNewsletterPosition: payload.homeNewsletterPosition,
-      footerBrandTitle: payload.footerBrandTitle,
-      footerTagline: payload.footerTagline,
-      footerShowNav: payload.footerShowNav,
-      footerNavLinks: payload.footerNavLinks,
-      footerShowColumns: payload.footerShowColumns,
-      footerColumns: payload.footerColumns,
-      footerShowSocial: payload.footerShowSocial,
-      footerCopyright: payload.footerCopyright,
-      termsEnabled: payload.termsEnabled,
-      termsRequiredForNewUsers: payload.termsRequiredForNewUsers,
-      termsTitle: payload.termsTitle,
-      termsContent: payload.termsContent,
-      termsVersion: payload.termsVersion,
-      termsUpdatedDate: payload.termsUpdatedDate,
+      ...fallbackSettings,
+      homeCategoryOrder: cleanCategoryOrder,
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    throwStorefrontFirestoreError(error, OperationType.UPDATE, path, ctx, true);
+  }
+}
+
+export async function saveStorefrontSettings(
+  input: Omit<StorefrontSettings, 'updatedAt'>
+): Promise<StorefrontSettings> {
+  const path = 'settings/storefront';
+  const payload = buildStorefrontPayload(input);
+  const preflightErr = validateStorefrontPayloadAgainstRules(payload);
+  if (preflightErr) {
+    throw new StorefrontSaveError(preflightErr.message, {
+      source: 'preflight',
+      operation: 'write',
+      path,
+      message: preflightErr.message,
+      failingField: preflightErr.field,
+      authEmail: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? false,
+    });
+  }
+
+  const ctx = await refreshAndVerifyAdminAuth('write', path);
+  const docRef = doc(db, 'settings', 'storefront');
+
+  const returnObj: StorefrontSettings = {
+    directBagEnabled: payload.directBagEnabled,
+    amazonEnabled: payload.amazonEnabled,
+    amazonLabel: payload.amazonLabel,
+    amazonUrlTemplate: payload.amazonUrlTemplate,
+    secondaryEnabled: payload.secondaryEnabled,
+    secondaryLabel: payload.secondaryLabel,
+    secondaryUrlTemplate: payload.secondaryUrlTemplate,
+    contactEmail: payload.contactEmail,
+    instagramEnabled: payload.instagramEnabled,
+    instagramUrl: payload.instagramUrl,
+    twitterEnabled: payload.twitterEnabled,
+    twitterUrl: payload.twitterUrl,
+    youtubeEnabled: payload.youtubeEnabled,
+    youtubeUrl: payload.youtubeUrl,
+    facebookEnabled: payload.facebookEnabled,
+    facebookUrl: payload.facebookUrl,
+    linkedinEnabled: payload.linkedinEnabled,
+    linkedinUrl: payload.linkedinUrl,
+    threadsEnabled: payload.threadsEnabled,
+    threadsUrl: payload.threadsUrl,
+    tiktokEnabled: payload.tiktokEnabled,
+    tiktokUrl: payload.tiktokUrl,
+    pinterestEnabled: payload.pinterestEnabled,
+    pinterestUrl: payload.pinterestUrl,
+    mastodonEnabled: payload.mastodonEnabled,
+    mastodonUrl: payload.mastodonUrl,
+    heroStyle: payload.heroStyle,
+    heroScrim: payload.heroScrim,
+    heroExploreLabel: payload.heroExploreLabel,
+    heroExploreAction: payload.heroExploreAction,
+    heroShowAuthorBtn: payload.heroShowAuthorBtn,
+    heroAuthorBtnLabel: payload.heroAuthorBtnLabel,
+    heroShowMoreBtn: payload.heroShowMoreBtn,
+    heroMoreBtnLabel: payload.heroMoreBtnLabel,
+    heroShowMeta: payload.heroShowMeta,
+    heroShowDescription: payload.heroShowDescription,
+    carouselBookIds: payload.carouselBookIds,
+    homeCategoryOrder: payload.homeCategoryOrder,
+    homeNewsletterEnabled: payload.homeNewsletterEnabled,
+    homeNewsletterEyebrow: payload.homeNewsletterEyebrow,
+    homeNewsletterTitle: payload.homeNewsletterTitle,
+    homeNewsletterDescription: payload.homeNewsletterDescription,
+    homeNewsletterCtaLabel: payload.homeNewsletterCtaLabel,
+    homeNewsletterNewsId: payload.homeNewsletterNewsId,
+    homeNewsletterPosition: payload.homeNewsletterPosition,
+    footerBrandTitle: payload.footerBrandTitle,
+    footerTagline: payload.footerTagline,
+    footerShowNav: payload.footerShowNav,
+    footerNavLinks: payload.footerNavLinks,
+    footerShowColumns: payload.footerShowColumns,
+    footerColumns: payload.footerColumns,
+    footerShowSocial: payload.footerShowSocial,
+    footerCopyright: payload.footerCopyright,
+    termsEnabled: payload.termsEnabled,
+    termsRequiredForNewUsers: payload.termsRequiredForNewUsers,
+    termsTitle: payload.termsTitle,
+    termsContent: payload.termsContent,
+    termsVersion: payload.termsVersion,
+    termsUpdatedDate: payload.termsUpdatedDate,
+    updatedAt: new Date().toISOString(),
+  };
+
+  let existingData: Record<string, unknown> | null = null;
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      existingData = snap.data() as Record<string, unknown>;
+    }
+  } catch {
+    existingData = null;
+  }
+
+  if (existingData) {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    const changedKeys: string[] = [];
+    for (const [key, value] of Object.entries(payload)) {
+      if (key === 'updatedAt') continue;
+      if (
+        !(key in existingData) ||
+        JSON.stringify(existingData[key]) !== JSON.stringify(value)
+      ) {
+        patch[key] = value;
+        changedKeys.push(key);
+      }
+    }
+    if (changedKeys.length === 0) {
+      return returnObj;
+    }
+
+    try {
+      await updateDoc(docRef, patch);
+      return returnObj;
+    } catch (error) {
+      const errMessage = error instanceof Error ? error.message : String(error);
+      const errInfo = {
+        error: errMessage,
+        authInfo: {
+          userId: auth.currentUser?.uid ?? null,
+          email: auth.currentUser?.email ?? null,
+          emailVerified: auth.currentUser?.emailVerified ?? null,
+          isAnonymous: auth.currentUser?.isAnonymous ?? null,
+          tenantId: auth.currentUser?.tenantId ?? null,
+          providerInfo:
+            auth.currentUser?.providerData?.map((provider) => ({
+              providerId: provider.providerId,
+              email: provider.email,
+            })) || [],
+        },
+        operationType: OperationType.UPDATE,
+        path,
+      };
+      console.error('Firestore Error: ', JSON.stringify(errInfo));
+      throw new StorefrontSaveError(JSON.stringify(errInfo), {
+        source: 'firestore',
+        operation: 'update',
+        path,
+        message: `${errMessage} (changed fields: ${changedKeys.join(', ')})`,
+        failingField: changedKeys.length === 1 ? changedKeys[0] : changedKeys.slice(0, 6).join(', '),
+        authEmail: ctx.claimEmail ?? auth.currentUser?.email ?? null,
+        emailVerified: auth.currentUser?.emailVerified ?? false,
+        claimEmailVerified: ctx.claimEmailVerified,
+        providerId: ctx.providerId,
+        tokenRefreshed: ctx.tokenRefreshed,
+        isBootstrappedAdmin: ctx.isBootstrappedAdmin,
+        docExists: true,
+      });
+    }
+  }
+
+  try {
+    await setDoc(docRef, payload);
+    return returnObj;
+  } catch (error) {
+    throwStorefrontFirestoreError(error, OperationType.WRITE, path, ctx, false);
   }
 }
 

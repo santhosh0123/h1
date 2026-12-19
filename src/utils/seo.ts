@@ -360,14 +360,16 @@ function upsertCanonicalLink(href: string) {
 
 function upsertJsonLd(data: Record<string, unknown>) {
   if (typeof document === 'undefined') return;
-  let script = document.getElementById('h1-seo-jsonld') as HTMLScriptElement | null;
-  if (!script) {
-    script = document.createElement('script');
-    script.id = 'h1-seo-jsonld';
-    script.type = 'application/ld+json';
-    document.head.appendChild(script);
-  }
+  const existingScripts = document.head.querySelectorAll(
+    'script#h1-seo-jsonld, script[type="application/ld+json"]'
+  );
+  existingScripts.forEach((node) => node.remove());
+
+  const script = document.createElement('script');
+  script.id = 'h1-seo-jsonld';
+  script.type = 'application/ld+json';
   script.textContent = JSON.stringify(data);
+  document.head.appendChild(script);
 }
 
 export function applyRouteSeo(params: SeoParams): void {

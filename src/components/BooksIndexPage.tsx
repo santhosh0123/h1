@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
-import { BookProduct } from '../types/store';
+import { BookProduct, getBookSlug, resolveBookLanguage } from '../types/store';
 import { BookImage } from './BookImage';
 import { InlineMarkdown, stripBlockPrefixes } from './MarkdownRenderer';
 
 interface BooksIndexPageProps {
   books: BookProduct[];
   loading: boolean;
-  onSelectBook: (book: BookProduct) => void;
+  onSelectBook: (book: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
 }
 
 type SortMode = 'alpha-asc' | 'alpha-desc' | 'year-desc';
@@ -19,29 +19,49 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('alpha-asc');
+  const [selectedLanguage, setSelectedLanguage] = useState<string>('All');
   const [selectedLetter, setSelectedLetter] = useState<string>('All');
+
+  const availableLanguages = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const book of books) {
+      const lang = resolveBookLanguage(book);
+      counts.set(lang, (counts.get(lang) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [books]);
+
+  const booksMatchingLanguage = useMemo(() => {
+    if (selectedLanguage === 'All') return books;
+    return books.filter(
+      (book) => resolveBookLanguage(book).toLowerCase() === selectedLanguage.toLowerCase()
+    );
+  }, [books, selectedLanguage]);
 
   const availableLetters = useMemo(() => {
     const letters = new Set<string>();
-    for (const book of books) {
+    for (const book of booksMatchingLanguage) {
       const first = book.title.trim().charAt(0).toUpperCase();
       if (/[A-Z]/.test(first)) {
         letters.add(first);
       }
     }
     return Array.from(letters).sort((a, b) => a.localeCompare(b));
-  }, [books]);
+  }, [booksMatchingLanguage]);
 
   const displayedBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = books.filter((book) => {
+    const filtered = booksMatchingLanguage.filter((book) => {
       const first = book.title.trim().charAt(0).toUpperCase();
       const letterMatch = selectedLetter === 'All' || first === selectedLetter;
       const queryMatch =
         !q ||
         book.title.toLowerCase().includes(q) ||
         (book.author && book.author.toLowerCase().includes(q)) ||
-        book.category.toLowerCase().includes(q);
+        book.category.toLowerCase().includes(q) ||
+        resolveBookLanguage(book).toLowerCase().includes(q);
       return letterMatch && queryMatch;
     });
 
@@ -56,7 +76,7 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
       if (yearDiff !== 0) return yearDiff;
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
-  }, [books, searchQuery, selectedLetter, sortMode]);
+  }, [booksMatchingLanguage, searchQuery, selectedLetter, sortMode]);
 
   return (
     <main className="max-w-[1280px] mx-auto px-4 sm:px-8 py-8 sm:py-14 space-y-6 sm:space-y-8">
@@ -97,6 +117,23 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
             <option value="alpha-asc">Title: A – Z</option>
             <option value="alpha-desc">Title: Z – A</option>
             <option value="year-desc">Publication Year: Newest</option>
+          </select>
+
+          <select
+            value={selectedLanguage}
+            onChange={(e) => {
+              setSelectedLanguage(e.target.value);
+              setSelectedLetter('All');
+            }}
+            aria-label="Filter publications by language"
+            className="h-10 px-3 text-xs sm:text-sm font-medium bg-white border border-[#D8D3C8] rounded-lg text-[#161615] focus:outline-none focus:ring-2 focus:ring-[#161615]"
+          >
+            <option value="All">All Languages</option>
+            {availableLanguages.map((lang) => (
+              <option key={lang.name} value={lang.name}>
+                {lang.name} ({lang.count})
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -147,12 +184,13 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
             No titles found
           </h2>
           <p className="text-sm text-[#6B665D]">
-            Clear your search or starting letter filter to view all publications.
+            Clear your search, language, or starting letter filter to view all publications.
           </p>
           <button
             type="button"
             onClick={() => {
               setSearchQuery('');
+              setSelectedLanguage('All');
               setSelectedLetter('All');
             }}
             className="px-4 py-2 text-xs font-medium bg-[#161615] text-white rounded-lg cursor-pointer"
@@ -164,9 +202,9 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8 sm:gap-x-7 sm:gap-y-11">
           {displayedBooks.map((book) => (
             <article key={book.id} className="group flex flex-col justify-between">
-              <button
-                type="button"
-                onClick={() => onSelectBook(book)}
+              <a
+                href={`/books/${getBookSlug(book)}`}
+                onClick={(e) => onSelectBook(book, e)}
                 className="w-full h-full flex flex-col justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#161615] rounded-xl"
               >
                 <div className="w-full">
@@ -201,7 +239,7 @@ export const BooksIndexPage: React.FC<BooksIndexPageProps> = ({
                     <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
-              </button>
+              </a>
             </article>
           ))}
         </div>

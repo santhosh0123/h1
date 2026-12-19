@@ -36,12 +36,16 @@ import {
   DEFAULT_TERMS_CONTENT,
   deleteNewsPost,
   deleteProduct,
+  diagnoseStorefrontWriteAccess,
   fetchAllAdmins,
   fetchAllUsersAdmin,
   NewsPostInput,
   ProductInput,
   revokeAdminRole,
+  saveHomeCategoryOrder,
   saveStorefrontSettings,
+  StorefrontSaveError,
+  StorefrontWriteDiagnostic,
   updateNewsPost,
   updateProduct,
 } from '../services/firestoreService';
@@ -53,6 +57,7 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_FOOTER_COLUMNS,
   DEFAULT_FOOTER_NAV_LINKS,
+  DEFAULT_LANGUAGES,
   DEFAULT_PRODUCTION_SPECS,
   extractAsciiBookSlug,
   FooterColumnItem,
@@ -102,6 +107,7 @@ interface ProductFormState {
   images: string[];
   isActive: boolean;
   author: string;
+  language: string;
   isbn: string;
   format: string;
   pagesStr: string;
@@ -131,6 +137,7 @@ const EMPTY_FORM_STATE: ProductFormState = {
   images: [],
   isActive: true,
   author: '',
+  language: '',
   isbn: '',
   format: 'Linen Hardcover',
   pagesStr: '240',
@@ -249,6 +256,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     storefrontSettings.carouselBookIds || []
   );
   const [savingAll, setSavingAll] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [writeDiagnostic, setWriteDiagnostic] = useState<StorefrontWriteDiagnostic | null>(null);
+  const skipNextDraftSyncRef = React.useRef(false);
 
   const [settingsForm, setSettingsForm] = useState<Omit<StorefrontSettings, 'updatedAt'>>({
     directBagEnabled: false,
@@ -411,6 +422,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
+    if (skipNextDraftSyncRef.current) {
+      skipNextDraftSyncRef.current = false;
+      setSettingsForm((prev) => ({
+        ...prev,
+        homeCategoryOrder: storefrontSettings.homeCategoryOrder || [],
+      }));
+      return;
+    }
     setCarouselDraftIds(storefrontSettings.carouselBookIds || []);
     setSettingsForm({
       directBagEnabled: false,
@@ -625,6 +644,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       images: [...book.images],
       isActive: book.isActive,
       author: book.author || '',
+      language: book.language || '',
       isbn: book.isbn || '',
       format: book.format || '',
       pagesStr: book.pages ? String(book.pages) : '',
@@ -842,6 +862,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       images: resolvedImages,
       isActive: form.isActive,
       author: form.author.trim() || undefined,
+      language: form.language.trim().slice(0, 40) || undefined,
       isbn: form.isbn.trim() || undefined,
       format: form.format.trim() || undefined,
       pages: parsedPages,
@@ -892,6 +913,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         images: book.images,
         isActive: !book.isActive,
         author: book.author,
+        language: book.language,
         isbn: book.isbn,
         format: book.format,
         pages: book.pages,
@@ -951,6 +973,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   }) => {
     setErrorMsg(null);
     setFeedback(null);
+    setWriteDiagnostic(null);
 
     if (settingsForm.amazonEnabled && !settingsForm.amazonLabel.trim()) {
       setErrorMsg('Primary retailer button label is required when enabled.');
@@ -998,9 +1021,66 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           'Saved all homepage, footer, carousel, and storefront settings.'
       );
     } catch (err) {
+      if (err instanceof StorefrontSaveError) {
+        setWriteDiagnostic(err.diagnostic);
+      }
       setErrorMsg(formatErrorMessage(err, 'Failed to save changes.'));
     } finally {
       setSavingAll(false);
+    }
+  };
+
+  const hasUnsavedCategoryOrder = useMemo(() => {
+    const savedOrder = JSON.stringify(storefrontSettings.homeCategoryOrder || []);
+    const draftOrder = JSON.stringify(settingsForm.homeCategoryOrder || []);
+    return savedOrder !== draftOrder;
+  }, [storefrontSettings.homeCategoryOrder, settingsForm.homeCategoryOrder]);
+
+  const saveCategoryOrderOnly = async (
+    nextOrder?: string[],
+    successMessage = 'Homepage category order saved.'
+  ) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    setWriteDiagnostic(null);
+
+    const targetOrder = nextOrder ?? settingsForm.homeCategoryOrder;
+    setSavingOrder(true);
+    try {
+      const saved = await saveHomeCategoryOrder(targetOrder, storefrontSettings);
+      skipNextDraftSyncRef.current = true;
+      setSettingsForm((prev) => ({
+        ...prev,
+        homeCategoryOrder: saved.homeCategoryOrder,
+      }));
+      onSettingsUpdated({
+        ...storefrontSettings,
+        homeCategoryOrder: saved.homeCategoryOrder,
+        updatedAt: saved.updatedAt,
+      });
+      setFeedback(successMessage);
+    } catch (err) {
+      if (err instanceof StorefrontSaveError) {
+        setWriteDiagnostic(err.diagnostic);
+      }
+      setErrorMsg(formatErrorMessage(err, 'Failed to save homepage category order.'));
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const handleRunWriteDiagnostics = async () => {
+    setDiagnosing(true);
+    try {
+      const diag = await diagnoseStorefrontWriteAccess({
+        ...settingsForm,
+        carouselBookIds: carouselDraftIds,
+      });
+      setWriteDiagnostic(diag);
+    } catch {
+      // Diagnostic check failed gracefully
+    } finally {
+      setDiagnosing(false);
     }
   };
 
@@ -1546,9 +1626,61 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       {errorMsg && (
         <div
           role="alert"
-          className="p-3.5 rounded-lg bg-[#FDF2F0] border border-[#EBC5BE] text-sm text-[#9F3120]"
+          className="p-4 rounded-lg bg-[#FDF2F0] border border-[#EBC5BE] text-sm text-[#9F3120] space-y-2.5"
         >
-          {errorMsg}
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+            <p className="font-medium leading-snug">{errorMsg}</p>
+            <div className="flex items-center gap-3 shrink-0">
+              {errorMsg.toLowerCase().includes('permission') && (
+                <button
+                  type="button"
+                  disabled={diagnosing}
+                  onClick={() => void handleRunWriteDiagnostics()}
+                  className="text-xs font-medium underline hover:text-[#7D2417] cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  {diagnosing ? 'Checking...' : 'Check Permissions'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setWriteDiagnostic(null);
+                }}
+                className="text-xs underline hover:text-[#7D2417] cursor-pointer whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+          {writeDiagnostic && (
+            <div className="rounded-md bg-white/80 border border-[#EBC5BE] px-3 py-2 text-[11px] text-[#5A5751] space-y-1">
+              <p className="font-semibold text-[#7D2417]">
+                Write Diagnostic ({writeDiagnostic.source} · {writeDiagnostic.operation} on{' '}
+                <span className="font-mono">{writeDiagnostic.path}</span>)
+              </p>
+              <p>{writeDiagnostic.message}</p>
+              {writeDiagnostic.failingField && (
+                <p>
+                  Failing field:{' '}
+                  <span className="font-mono font-semibold text-[#161615]">
+                    {writeDiagnostic.failingField}
+                  </span>
+                </p>
+              )}
+              <p className="font-mono text-[10px] text-[#6B665D] break-all">
+                email={writeDiagnostic.authEmail ?? 'none'} · verified=
+                {String(writeDiagnostic.emailVerified ?? false)} · token_verified=
+                {String(writeDiagnostic.claimEmailVerified ?? 'unknown')} · provider=
+                {writeDiagnostic.providerId ?? 'unknown'} · token_refreshed=
+                {String(writeDiagnostic.tokenRefreshed ?? false)} · admin_list=
+                {String(writeDiagnostic.isBootstrappedAdmin ?? false)}
+                {writeDiagnostic.docExists !== null && writeDiagnostic.docExists !== undefined
+                  ? ` · doc_exists=${String(writeDiagnostic.docExists)}`
+                  : ''}
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -2242,7 +2374,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
                   <label htmlFor="prod-pub-year" className="block text-xs font-medium text-[#45423D]">
                     Publication Year
@@ -2272,6 +2404,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     placeholder="h1 Publishing"
                     className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
                   />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="prod-language" className="block text-xs font-medium text-[#45423D]">
+                    Language
+                  </label>
+                  <input
+                    id="prod-language"
+                    list="h1-language-suggestions"
+                    type="text"
+                    maxLength={40}
+                    value={form.language}
+                    onChange={(e) => setForm({ ...form, language: e.target.value })}
+                    placeholder="Auto-detect (e.g. English)"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAF8] border border-[#D8D3C8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#161615]"
+                  />
+                  <datalist id="h1-language-suggestions">
+                    {DEFAULT_LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 
@@ -3145,41 +3298,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   Homepage Category Order
                 </h2>
                 <p className="text-xs text-[#6B665D] leading-relaxed">
-                  Arrange the order in which active book categories appear down the Home page, then click Save All Changes to publish the live order.
+                  Arrange the order in which active book categories appear down the Home page, then click Save Category Order to publish immediately without touching other settings tabs.
                 </p>
-                {JSON.stringify(storefrontSettings.homeCategoryOrder || []) !==
-                  JSON.stringify(settingsForm.homeCategoryOrder || []) && (
+                {hasUnsavedCategoryOrder && (
                   <p className="text-[11px] font-medium text-amber-800 pt-0.5">
-                    Unsaved category order changes — click Save All Changes to update the live site.
+                    Unsaved category order changes — click Save Category Order to publish.
                   </p>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <button
                   type="button"
-                  disabled={savingAll}
-                  onClick={() => void saveAllStorefront()}
+                  disabled={savingOrder || savingAll}
+                  onClick={() => void saveCategoryOrderOnly()}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
-                    JSON.stringify(storefrontSettings.homeCategoryOrder || []) !==
-                    JSON.stringify(settingsForm.homeCategoryOrder || [])
+                    hasUnsavedCategoryOrder
                       ? 'bg-[#B83B28] hover:bg-[#9E3120] text-white'
                       : 'bg-[#161615] hover:bg-[#2F2D2A] text-white'
                   }`}
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>{savingAll ? 'Saving All...' : 'Save All Changes'}</span>
+                  <span>{savingOrder ? 'Saving Order...' : 'Save Category Order'}</span>
                 </button>
                 {settingsForm.homeCategoryOrder.length > 0 && (
                   <button
                     type="button"
-                    disabled={savingAll}
+                    disabled={savingOrder || savingAll}
                     onClick={() =>
-                      void saveAllStorefront({
-                        homeCategoryOrder: [],
-                        successMessage: 'Homepage book category order reset to default.',
-                      })
+                      void saveCategoryOrderOnly(
+                        [],
+                        'Homepage book category order reset to default.'
+                      )
                     }
-                    className="px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] text-[#161615] cursor-pointer disabled:opacity-60"
                   >
                     Reset Default
                   </button>

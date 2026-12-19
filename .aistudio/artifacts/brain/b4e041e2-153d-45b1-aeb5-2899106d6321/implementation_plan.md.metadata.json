@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan to fix the persistent Firestore permissions error when saving Homepage Category Order by adding a dedicated targeted order-save path, pre-flight rule validation diagnostics, ID token refresh, and synchronized Firestore rules.",
+  "updatedAt":  "2026-12-17T10:23:17.364025714Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}
