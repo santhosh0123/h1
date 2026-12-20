@@ -35,13 +35,53 @@ function serializeSafeJsonForHtml(data: unknown): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
+const CONFIGURED_ORIGIN = (() => {
+  const candidate = (
+    process.env.VITE_CANONICAL_ORIGIN ||
+    process.env.APP_URL ||
+    ''
+  ).trim();
+  if (!candidate || !/^https?:\/\//i.test(candidate)) return '';
+  try {
+    return new URL(candidate).origin;
+  } catch {
+    return '';
+  }
+})();
+
+const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/;
+
 function getRequestOrigin(req: Request): string {
+  if (CONFIGURED_ORIGIN) {
+    return CONFIGURED_ORIGIN;
+  }
   const protoHeader = req.headers['x-forwarded-proto'];
-  const proto = Array.isArray(protoHeader)
+  const rawProto = Array.isArray(protoHeader)
     ? protoHeader[0]
-    : (protoHeader || req.protocol || 'https').split(',')[0].trim();
-  const host = req.get('host') || `localhost:${PORT}`;
+    : (protoHeader || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+  const rawHost = (req.get('host') || '').trim();
+  const host = SAFE_HOST_HEADER_RE.test(rawHost) ? rawHost : `localhost:${PORT}`;
   return `${proto}://${host}`;
+}
+
+function buildContentSecurityPolicy(): string {
+  const scriptSrc = isProduction
+    ? "script-src 'self' https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://www.gstatic.com"
+    : "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://www.gstatic.com";
+
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' https: data: blob:",
+    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebasestorage.googleapis.com https://accounts.google.com https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.googletagmanager.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
 }
 
 function applySecurityHeaders(_req: Request, res: Response, next: NextFunction) {
@@ -52,6 +92,7 @@ function applySecurityHeaders(_req: Request, res: Response, next: NextFunction) 
     'camera=(), microphone=(), geolocation=(), interest-cohort=()'
   );
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Content-Security-Policy', buildContentSecurityPolicy());
   if (isProduction) {
     res.setHeader(
       'Strict-Transport-Security',
@@ -59,6 +100,14 @@ function applySecurityHeaders(_req: Request, res: Response, next: NextFunction) 
     );
   }
   next();
+}
+
+function stripMarkerSection(html: string, startMarker: string, endMarker: string): string {
+  const startIdx = html.indexOf(startMarker);
+  if (startIdx === -1) return html;
+  const endIdx = html.indexOf(endMarker, startIdx + startMarker.length);
+  if (endIdx === -1) return html;
+  return html.slice(0, startIdx) + html.slice(endIdx + endMarker.length);
 }
 
 function applySsrGtmBlocks(html: string, pathname: string): string {
@@ -70,24 +119,18 @@ function applySsrGtmBlocks(html: string, pathname: string): string {
   const bodyStart = '<!--ssr-gtm-body-start-->';
   const bodyEnd = '<!--ssr-gtm-body-end-->';
 
-  let output = html;
   if (isAdminRoute) {
-    output = output.replace(
-      new RegExp(`${headStart}[\\s\\S]*?${headEnd}\\s*`, 'i'),
-      ''
+    return stripMarkerSection(
+      stripMarkerSection(html, headStart, headEnd),
+      bodyStart,
+      bodyEnd
     );
-    output = output.replace(
-      new RegExp(`${bodyStart}[\\s\\S]*?${bodyEnd}\\s*`, 'i'),
-      ''
-    );
-  } else {
-    output = output
-      .replace(headStart, '')
-      .replace(headEnd, '')
-      .replace(bodyStart, '')
-      .replace(bodyEnd, '');
   }
-  return output;
+  return html
+    .replace(headStart, '')
+    .replace(headEnd, '')
+    .replace(bodyStart, '')
+    .replace(bodyEnd, '');
 }
 
 function injectSsrIntoHtml(
@@ -135,8 +178,12 @@ async function createAppServer() {
   app.use(applySecurityHeaders);
 
   const distDir = path.resolve(__dirname, 'dist');
+  const ssrTemplatePath = path.resolve(__dirname, 'dist-ssr/template.html');
+  const prodTemplatePath = fs.existsSync(ssrTemplatePath)
+    ? ssrTemplatePath
+    : path.resolve(distDir, 'index.html');
   const prodTemplate = isProduction
-    ? fs.readFileSync(path.resolve(distDir, 'index.html'), 'utf-8')
+    ? fs.readFileSync(prodTemplatePath, 'utf-8')
     : '';
   let prodSsrModule: SsrRenderModule | null = null;
   let vite: Awaited<ReturnType<typeof import('vite')['createServer']>> | null = null;
@@ -192,6 +239,7 @@ async function createAppServer() {
       res.setHeader('Content-Type', asset.contentType);
       res.setHeader('Content-Length', String(asset.buffer.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.end(asset.buffer);
     } catch (err) {

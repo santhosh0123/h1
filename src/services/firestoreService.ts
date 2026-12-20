@@ -1341,25 +1341,33 @@ export async function seedStarterCatalogToFirestore(books: BookProduct[]): Promi
 
   for (const book of limited) {
     const docRef = doc(db, path, book.id);
+    const cleanImages = book.images
+      .map((img) => sanitizeImageUrl(img, 2000))
+      .filter(Boolean)
+      .slice(0, 10);
+    if (cleanImages.length === 0) continue;
     const payload: Record<string, unknown> = {
       title: book.title.slice(0, 160),
       description: book.description.slice(0, 3000),
       regularPrice: book.regularPrice,
       offerPrice: Math.min(book.offerPrice, book.regularPrice),
       category: book.category.slice(0, 80),
-      images: book.images.slice(0, 10),
+      images: cleanImages,
       isActive: book.isActive,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
     if (book.author) payload.author = book.author.slice(0, 120);
+    if (book.language) payload.language = book.language.slice(0, 40);
     if (book.isbn) payload.isbn = book.isbn.slice(0, 40);
     if (book.format) payload.format = book.format.slice(0, 60);
     if (book.pages) payload.pages = book.pages;
     if (book.publicationYear) payload.publicationYear = book.publicationYear;
     if (book.publisher) payload.publisher = book.publisher.slice(0, 120);
-    if (book.amazonUrl) payload.amazonUrl = book.amazonUrl.slice(0, 600);
-    if (book.secondaryUrl) payload.secondaryUrl = book.secondaryUrl.slice(0, 600);
+    const cleanAmazonUrl = sanitizeExternalHttpUrl(book.amazonUrl, 600);
+    if (cleanAmazonUrl) payload.amazonUrl = cleanAmazonUrl;
+    const cleanSecondaryUrl = sanitizeExternalHttpUrl(book.secondaryUrl, 600);
+    if (cleanSecondaryUrl) payload.secondaryUrl = cleanSecondaryUrl;
     batch.set(docRef, payload);
   }
 
@@ -1514,7 +1522,8 @@ export async function seedStarterNewsToFirestore(posts: NewsPost[]): Promise<voi
       updatedAt: serverTimestamp(),
     };
     if (post.summary) payload.summary = post.summary.slice(0, 400);
-    if (post.coverImage) payload.coverImage = post.coverImage.slice(0, 2000);
+    const cleanCoverImage = sanitizeImageUrl(post.coverImage, 2000);
+    if (cleanCoverImage) payload.coverImage = cleanCoverImage;
     batch.set(docRef, payload);
   }
   try {

@@ -258,6 +258,50 @@ const ALLOWED_MEDIA_CONTENT_TYPES = new Set([
   'image/gif',
 ]);
 
+const MAX_MEDIA_BYTES = 690000;
+
+function matchesImageMagicBytes(contentType: string, buffer: Buffer): boolean {
+  if (buffer.length < 12) return false;
+  switch (contentType) {
+    case 'image/jpeg':
+      return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    case 'image/png':
+      return (
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+      );
+    case 'image/gif':
+      return (
+        buffer[0] === 0x47 &&
+        buffer[1] === 0x49 &&
+        buffer[2] === 0x46 &&
+        buffer[3] === 0x38 &&
+        (buffer[4] === 0x37 || buffer[4] === 0x39) &&
+        buffer[5] === 0x61
+      );
+    case 'image/webp':
+      return (
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    case 'image/avif':
+      return (
+        buffer.subarray(4, 8).toString('ascii') === 'ftyp' &&
+        (buffer.subarray(8, 12).toString('ascii') === 'avif' ||
+          buffer.subarray(8, 12).toString('ascii') === 'avis' ||
+          buffer.subarray(8, 12).toString('ascii') === 'mif1')
+      );
+    default:
+      return false;
+  }
+}
+
 export interface StoredMediaAsset {
   contentType: string;
   buffer: Buffer;
@@ -295,11 +339,21 @@ export async function fetchMediaAssetRest(
     const contentType =
       typeof data.contentType === 'string' ? data.contentType.toLowerCase() : '';
     const dataBase64 = typeof data.dataBase64 === 'string' ? data.dataBase64 : '';
-    if (!ALLOWED_MEDIA_CONTENT_TYPES.has(contentType) || !dataBase64) {
+    if (
+      !ALLOWED_MEDIA_CONTENT_TYPES.has(contentType) ||
+      !dataBase64 ||
+      dataBase64.length > 920000
+    ) {
       return null;
     }
     const buffer = Buffer.from(dataBase64, 'base64');
-    if (buffer.length === 0) return null;
+    if (
+      buffer.length === 0 ||
+      buffer.length > MAX_MEDIA_BYTES ||
+      !matchesImageMagicBytes(contentType, buffer)
+    ) {
+      return null;
+    }
 
     return { contentType, buffer };
   } catch {

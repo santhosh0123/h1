@@ -6,7 +6,7 @@
 export interface AdversarialRuleCase {
   id: number;
   name: string;
-  collection: 'products' | 'orders' | 'admins' | 'users' | 'settings';
+  collection: 'products' | 'orders' | 'admins' | 'users' | 'settings' | 'media';
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   expected: 'PERMISSION_DENIED';
   rationale: string;
@@ -19,7 +19,7 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
     collection: 'products',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    rationale: 'isAdmin() rejects unauthenticated request.auth == null.',
+    rationale: 'isVerified() and isAdmin() reject unauthenticated request.auth == null.',
   },
   {
     id: 2,
@@ -27,7 +27,7 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
     collection: 'products',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
-    rationale: 'Standard verified user lacks /admins/{uid} document and admin email.',
+    rationale: 'Standard verified user lacks /admins/{uid} document and bootstrapped admin email.',
   },
   {
     id: 3,
@@ -39,11 +39,11 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
   },
   {
     id: 4,
-    name: 'Shadow Field Injection on Product',
-    collection: 'products',
-    operation: 'create',
+    name: 'Shadow Field Injection on Product or Settings',
+    collection: 'settings',
+    operation: 'update',
     expected: 'PERMISSION_DENIED',
-    rationale: 'isValidProduct() enforces keys().hasOnly([...]) strictly.',
+    rationale: 'isValidStorefrontSettings() and isValidProduct() enforce keys().hasOnly([...]) strictly.',
   },
   {
     id: 5,
@@ -55,11 +55,11 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
   },
   {
     id: 6,
-    name: 'Unsafe Image or Retailer URL Scheme',
-    collection: 'products',
-    operation: 'create',
+    name: 'Unsafe Image, Retailer URL, or Footer Target Scheme',
+    collection: 'settings',
+    operation: 'update',
     expected: 'PERMISSION_DENIED',
-    rationale: 'isValidProduct() requires isSafeImageUri(images[0]) and isSafeHttpUrl(...) on retailer links.',
+    rationale: 'isSafeImageUri, isSafeHttpUrl, and isSafeFooterTarget block javascript:, data:, protocol-relative //, and whitespace URLs.',
   },
   {
     id: 7,
@@ -95,11 +95,11 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
   },
   {
     id: 11,
-    name: 'Order Identity Spoofing or Invalid Line Item',
+    name: 'Order Identity / Email Spoofing or Invalid Line Item',
     collection: 'orders',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
-    rationale: 'Order create requires userId == request.auth.uid and strict positive quantity/unitPrice item map.',
+    rationale: 'Order create requires userId == request.auth.uid, customerEmail matching token email, safe image URI, and subtotal >= unitPrice.',
   },
   {
     id: 12,
@@ -108,6 +108,22 @@ export const ADVERSARIAL_RULE_CASES: AdversarialRuleCase[] = [
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     rationale: 'User updates lock role == existing().role and enforce monotonic termsAcceptedVersion >= existing().termsAcceptedVersion.',
+  },
+  {
+    id: 13,
+    name: 'Terminal Order Status Tampering',
+    collection: 'orders',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    rationale: 'Orders already marked delivered or cancelled are permanently locked against further updates, including by admins.',
+  },
+  {
+    id: 14,
+    name: 'Media Filename Traversal or Size Mismatch',
+    collection: 'media',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    rationale: 'isValidMediaAsset() enforces ^[a-zA-Z0-9._-]+$ with no ".." and byteSize <= dataBase64.size().',
   },
 ];
 

@@ -1,4 +1,5 @@
 import { StorefrontSettings } from '../types/store';
+import { sanitizeExternalHttpUrl } from './urlSanitizer';
 
 export type SocialPlatformId =
   | 'instagram'
@@ -118,12 +119,12 @@ export function getActiveSocialLinks(settings?: StorefrontSettings): ActiveSocia
   const active: ActiveSocialLink[] = [];
   for (const platform of SOCIAL_PLATFORMS) {
     const isEnabled = Boolean(settings[platform.enabledKey]);
-    const rawUrl = String(settings[platform.urlKey] ?? '').trim();
-    if (isEnabled && /^https?:\/\//i.test(rawUrl)) {
+    const cleanUrl = sanitizeExternalHttpUrl(String(settings[platform.urlKey] ?? ''), 600);
+    if (isEnabled && cleanUrl) {
       active.push({
         id: platform.id,
         label: platform.label,
-        url: rawUrl,
+        url: cleanUrl,
       });
     }
   }
