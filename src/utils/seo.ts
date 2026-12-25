@@ -266,6 +266,10 @@ export function buildRouteSeo({
     pageTitle = 'Terms & Conditions — h1 Publishing';
     pageDescription =
       'Terms and conditions governing use of h1 Publishing digital editions, reader accounts, and editorial content.';
+  } else if (view === 'privacy') {
+    pageTitle = 'Privacy Policy — h1 Publishing';
+    pageDescription =
+      'How h1 Publishing collects, uses, and protects reader account, order, and digital edition information.';
   } else if (view === 'account') {
     pageTitle = 'Account — h1 Publishing';
     pageDescription = 'Sign in to manage your h1 Publishing reader profile.';

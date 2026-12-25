@@ -13,6 +13,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   collection,
+  collectionGroup,
   doc,
   getDoc,
   getDocs,
@@ -260,4 +261,102 @@ test('14. media rejects unsafe file names and wrong sizes', async () => {
   await assertFails(setDoc(doc(admin(), 'media/new'), media({ fileName: '../secret.png' })));
   await assertFails(setDoc(doc(admin(), 'media/new'), media({ byteSize: 5000 })));
   await assertSucceeds(setDoc(doc(admin(), 'media/new'), media()));
+});
+
+// --- Digital editions ---
+
+const ebookPage = (overrides: Record<string, unknown> = {}) => ({
+  page: 1,
+  contentType: 'image/webp',
+  dataBase64: 'AAAAAAAA',
+  byteSize: 6,
+  width: 1200,
+  height: 1800,
+  uploadedBy: 'admin',
+  createdAt: serverTimestamp(),
+  ...overrides,
+});
+
+const ebookSettings = (overrides: Record<string, unknown> = {}) => ({
+  enabled: true,
+  price: 9.99,
+  currency: 'USD',
+  pageCount: 1,
+  updatedAt: serverTimestamp(),
+  updatedBy: 'admin',
+  ...overrides,
+});
+
+const grant = (uid: string, overrides: Record<string, unknown> = {}) => ({
+  productId: 'active',
+  uid,
+  email: `${uid}@example.com`,
+  source: 'manual',
+  grantedBy: 'admin',
+  grantedAt: serverTimestamp(),
+  ...overrides,
+});
+
+async function seedEbook() {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'ebooks/active'), ebookSettings({ updatedAt: past }));
+    await setDoc(doc(db, 'ebooks/active/pages/p0001'), ebookPage({ createdAt: past }));
+    await setDoc(doc(db, 'users/owner/ebookAccess/active'), grant('owner', { grantedAt: past }));
+  });
+}
+
+test('15. e-book pages are hidden from guests, other readers and order forgers', async () => {
+  await seedEbook();
+  const page = 'ebooks/active/pages/p0001';
+  await assertFails(getDoc(doc(guest(), page)));
+  await assertFails(getDoc(doc(reader(), page)));
+  // A reader can create their own "confirmed" order; that must not unlock the book
+  await assertSucceeds(
+    setDoc(doc(reader(), 'orders/forged'), order('reader', { createdAt: serverTimestamp() }))
+  );
+  await assertFails(getDoc(doc(reader(), page)));
+  const unverifiedOwner = env
+    .authenticatedContext('owner', { email: 'owner@example.com', email_verified: false })
+    .firestore();
+  await assertFails(getDoc(doc(unverifiedOwner, page)));
+  await assertFails(getDocs(collection(reader('owner'), 'ebooks/active/pages')));
+});
+
+test('16. owners and admins can read e-book pages', async () => {
+  await seedEbook();
+  await assertSucceeds(getDoc(doc(reader('owner'), 'ebooks/active/pages/p0001')));
+  await assertSucceeds(getDoc(doc(admin(), 'ebooks/active/pages/p0001')));
+  await assertSucceeds(getDocs(collection(admin(), 'ebooks/active/pages')));
+});
+
+test('17. readers cannot give themselves an e-book', async () => {
+  await assertFails(setDoc(doc(reader(), 'users/reader/ebookAccess/active'), grant('reader', { grantedBy: 'reader' })));
+  await assertFails(setDoc(doc(reader(), 'ebooks/active/pages/p0001'), ebookPage({ uploadedBy: 'reader' })));
+  await assertFails(setDoc(doc(reader(), 'ebooks/active'), ebookSettings({ updatedBy: 'reader' })));
+  await assertSucceeds(setDoc(doc(admin(), 'users/reader/ebookAccess/active'), grant('reader')));
+  // Grants are fixed once made
+  await assertFails(updateDoc(doc(admin(), 'users/reader/ebookAccess/active'), { email: 'x@example.com' }));
+});
+
+test('18. readers see only their own e-book grants', async () => {
+  await seedEbook();
+  await assertSucceeds(getDocs(collection(reader('owner'), 'users/owner/ebookAccess')));
+  await assertFails(getDocs(collection(reader(), 'users/owner/ebookAccess')));
+  await assertFails(getDoc(doc(reader(), 'users/owner/ebookAccess/active')));
+  await assertFails(getDocs(collectionGroup(reader(), 'ebookAccess')));
+  await assertSucceeds(getDocs(collectionGroup(admin(), 'ebookAccess')));
+});
+
+test('19. e-book sale settings are public to read and validated on write', async () => {
+  await seedEbook();
+  await assertSucceeds(getDoc(doc(guest(), 'ebooks/active')));
+  // Cannot go on sale with no pages, or for free
+  await assertFails(setDoc(doc(admin(), 'ebooks/new'), ebookSettings({ pageCount: 0 })));
+  await assertFails(setDoc(doc(admin(), 'ebooks/new'), ebookSettings({ price: 0 })));
+  await assertFails(setDoc(doc(admin(), 'ebooks/new'), ebookSettings({ currency: 'XYZ' })));
+  await assertSucceeds(setDoc(doc(admin(), 'ebooks/new'), ebookSettings({ enabled: false, pageCount: 0, price: 0 })));
+  await assertFails(setDoc(doc(admin(), 'ebooks/new/pages/page-1'), ebookPage()));
+  await assertFails(setDoc(doc(admin(), 'ebooks/new/pages/p0001'), ebookPage({ contentType: 'application/pdf' })));
+  await assertSucceeds(setDoc(doc(admin(), 'ebooks/new/pages/p0001'), ebookPage()));
 });

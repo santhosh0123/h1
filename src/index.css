@@ -85,3 +85,10 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* The e-book reader must never be printed */
+@media print {
+  .flipbook-protected {
+    display: none !important;
+  }
+}

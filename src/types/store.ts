@@ -326,6 +326,7 @@ export type AppView =
   | 'news'
   | 'about'
   | 'terms'
+  | 'privacy'
   | 'product'
   | 'account'
   | 'admin'

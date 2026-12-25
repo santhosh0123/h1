@@ -101,6 +101,7 @@ async function run() {
     '/about',
     '/contact',
     '/terms',
+    '/privacy',
     ...catalogRoutes.books,
     ...catalogRoutes.authors,
   ];

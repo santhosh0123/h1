@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Check, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
+import { BookOpenText, Check, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { updateUserAccountDetails } from '../services/firestoreService';
-import { AppView, UserAccount } from '../types/store';
+import { EbookAccessGrant, fetchMyEbookGrants } from '../services/ebookService';
+import { AppView, BookProduct, getBookSlug, UserAccount } from '../types/store';
 import { formatErrorMessage } from '../utils/errorMessage';
 
 interface AccountPageProps {
@@ -14,6 +15,8 @@ interface AccountPageProps {
   onSignOut: () => Promise<void>;
   onAccountUpdated: (updated: UserAccount) => void;
   onNavigate: (view: AppView) => void;
+  products: BookProduct[];
+  onNavigatePath: (path: string) => void;
 }
 
 export const AccountPage: React.FC<AccountPageProps> = ({
@@ -25,8 +28,28 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   onSignOut,
   onAccountUpdated,
   onNavigate,
+  products,
+  onNavigatePath,
 }) => {
   const [fullName, setFullName] = useState('');
+  const [ebookGrants, setEbookGrants] = useState<EbookAccessGrant[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setEbookGrants([]);
+    if (currentUser?.emailVerified) {
+      fetchMyEbookGrants(currentUser.uid)
+        .then((grants) => !cancelled && setEbookGrants(grants))
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
+
+  const ownedEbooks = ebookGrants
+    .map((g) => products.find((p) => p.id === g.productId))
+    .filter((p): p is BookProduct => Boolean(p));
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
 
@@ -274,6 +297,35 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           </button>
         </form>
       </section>
+
+      {ownedEbooks.length > 0 && (
+        <section
+          aria-label="My e-books"
+          className="max-w-2xl bg-white border border-[#E5E1D8] rounded-xl p-6 sm:p-8 space-y-4"
+        >
+          <div className="flex items-center gap-2.5 border-b border-[#ECE8DF] pb-4">
+            <BookOpenText className="w-4 h-4 text-[#161615]" />
+            <h2 className="font-serif text-xl font-semibold text-[#161615]">My e-books</h2>
+          </div>
+          <ul className="divide-y divide-[#ECE8DF]">
+            {ownedEbooks.map((book) => (
+              <li key={book.id} className="py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="font-serif font-semibold text-[#161615] truncate">{book.title}</p>
+                  <p className="text-xs text-[#6B665D]">{book.author || 'h1 Editorial'}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigatePath(`/books/${getBookSlug(book)}`)}
+                  className="shrink-0 px-4 py-2 text-xs font-medium bg-[#161615] hover:bg-[#B83B28] text-white rounded-lg transition-colors cursor-pointer"
+                >
+                  Go to book &amp; read
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 };

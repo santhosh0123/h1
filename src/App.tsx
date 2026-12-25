@@ -15,6 +15,7 @@ import { ProductPage } from './components/ProductPage';
 import { SocialLinksRow } from './components/SocialLinksRow';
 import { TermsAcceptanceModal } from './components/TermsAcceptanceModal';
 import { TermsPage } from './components/TermsPage';
+import { PrivacyPage } from './components/PrivacyPage';
 import { STARTER_CATALOG, STARTER_NEWS } from './data/catalogSeed';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -504,6 +505,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
     else if (resolvedView === 'news') pushAppUrl('/news');
     else if (resolvedView === 'about') pushAppUrl('/about');
     else if (resolvedView === 'terms') pushAppUrl('/terms');
+    else if (resolvedView === 'privacy') pushAppUrl('/privacy');
     else if (resolvedView === 'account') pushAppUrl('/account');
     else if (resolvedView === 'admin') pushAppUrl('/admin');
 
@@ -916,6 +918,16 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
           </div>
         )}
 
+        {view === 'privacy' && (
+          <div className="flex-1">
+            <PrivacyPage
+              storefrontSettings={storefrontSettings}
+              onNavigate={handleNavigate}
+              onNavigatePath={handleNavigatePath}
+            />
+          </div>
+        )}
+
         {view === 'product' && selectedBook && (
           <div className="flex-1">
             <ProductPage
@@ -925,6 +937,10 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
               onMorePublications={() => handleNavigate('books')}
               onMeetAuthor={handleMeetAuthor}
               onSelectBook={(book, e) => handleSelectBook(book, false, 'related_books', e)}
+              currentUser={currentUser}
+              isAdmin={isAdmin}
+              onSignInGoogle={handleSignInGoogle}
+              onNavigatePath={handleNavigatePath}
             />
           </div>
         )}
@@ -991,6 +1007,8 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
               onSignOut={handleSignOut}
               onAccountUpdated={(updated) => setUserAccount(updated)}
               onNavigate={(v) => handleNavigate(v)}
+              products={cloudProducts}
+              onNavigatePath={handleNavigatePath}
             />
           </div>
         )}
@@ -1215,6 +1233,18 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
                 </>
               );
             })()}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#8A8479]">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleNavigatePath('/privacy');
+                }}
+                className="hover:text-[#161615] transition-colors"
+              >
+                Privacy Policy
+              </a>
+            </div>
           </div>
         </footer>
 

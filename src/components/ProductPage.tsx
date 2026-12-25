@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { User } from 'firebase/auth';
 import { ArrowRight, BookOpen, Compass, ExternalLink, Layers, ShieldCheck, ShoppingBag } from 'lucide-react';
 import {
   BookProduct,
@@ -9,6 +10,7 @@ import {
 import { resolveBookBuyLinks } from '../utils/buyingLinks';
 import { BookCoverHero } from './BookCoverHero';
 import { BookImage } from './BookImage';
+import { DigitalEditionPanel } from './DigitalEditionPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ProductPageProps {
@@ -18,6 +20,10 @@ interface ProductPageProps {
   onMorePublications: () => void;
   onMeetAuthor: (product: BookProduct) => void;
   onSelectBook: (product: BookProduct, event?: React.MouseEvent<HTMLElement>) => void;
+  currentUser: User | null;
+  isAdmin: boolean;
+  onSignInGoogle: () => Promise<User | null>;
+  onNavigatePath: (path: string) => void;
 }
 
 const SPEC_ICONS = [BookOpen, Layers, ShieldCheck, Compass];
@@ -29,6 +35,10 @@ export const ProductPage: React.FC<ProductPageProps> = ({
   onMorePublications,
   onMeetAuthor,
   onSelectBook,
+  currentUser,
+  isAdmin,
+  onSignInGoogle,
+  onNavigatePath,
 }) => {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -106,6 +116,14 @@ export const ProductPage: React.FC<ProductPageProps> = ({
                 ))}
               </div>
             )}
+
+            <DigitalEditionPanel
+              product={product}
+              currentUser={currentUser}
+              isAdmin={isAdmin}
+              onSignInGoogle={onSignInGoogle}
+              onNavigatePath={onNavigatePath}
+            />
 
             {/* Archival Colophon Specifications (No Prices / No Storefront Badges) */}
             <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-5 pt-6 border-t border-[#E5E1D8] text-xs sm:text-sm">

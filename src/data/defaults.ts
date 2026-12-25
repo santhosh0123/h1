@@ -11,7 +11,7 @@ By accessing **h1publishing.com** or signing in with your Google account, you ag
 ## 2. Reader Accounts & Sign-In
 
 - Reader accounts authenticate via verified Google Sign-In.
-- Your display name and verified email address are stored solely to maintain your reader profile and press preferences.
+- Your display name and verified email address are stored to maintain your reader profile, to record which digital editions you can read, and to provide the services you ask for. Our [Privacy Policy](/privacy) explains what we keep and why.
 - You are responsible for keeping your Google credentials secure and providing accurate profile details.
 
 ## 3. Editorial Content & Intellectual Property
@@ -19,16 +19,26 @@ By accessing **h1publishing.com** or signing in with your Google account, you ag
 - All book synopses, monographs, interior plates, essays, typography, and press dispatches published on h1 Publishing remain the intellectual property of h1 Publishing and its respective authors.
 - You may browse, read, and share links to public pages for personal, non-commercial use. Automated scraping, redistribution, or commercial reproduction without written permission is prohibited.
 
-## 4. Third-Party Bookseller Links
+## 4. Print Editions & Third-Party Bookseller Links
 
-- Purchasing links on edition pages direct you to independent external retailers (such as Amazon or Bookshop.org).
+- Purchasing links for print editions direct you to independent external retailers (such as Amazon or Bookshop.org).
 - Any purchases made on third-party websites are governed by those retailers' own terms, pricing, shipping policies, and privacy notices.
 
-## 5. Acceptable Use
+## 5. Digital Editions (E-books)
 
-You agree not to misuse the platform, attempt unauthorized access to administrative workspaces or private records, or submit harmful links, automated abuse, or deceptive content.
+- Some books are offered as a digital edition that you read online in the h1 Publishing flipbook reader, in your web browser, while signed in to your account.
+- **Licence, not a copy.** Buying a digital edition gives you a personal, non-exclusive, non-transferable licence to read that edition online for your own private use. It does not give you a file to download, and it does not transfer any copyright.
+- **Online reading only.** Digital editions cannot be downloaded or printed from the site. You agree not to copy, screenshot, record, scrape, print, convert, share, sell, lend, or otherwise redistribute any page, in whole or in part, and not to try to get around the reader's protections.
+- **Watermarking.** Each page you read shows the email address of the account it is licensed to, so that unauthorised copies can be traced.
+- **One reader per account.** Your access is tied to your account. Do not share your sign-in with others. We may suspend access to a digital edition if we reasonably believe these terms have been broken.
+- **Availability.** We may stop selling a digital edition at any time. Doing so does not remove access for readers who have already bought it. The reader needs an internet connection and a current web browser, and may occasionally be unavailable for maintenance.
+- **Payment.** Online payment for digital editions is not open yet; the "Buy e-book" button shows the price but takes no payment and places no order. Before checkout opens we will update these terms with the payment provider, accepted payment methods, and the cancellation and refund terms that will apply. Prices are shown in the currency displayed on the book page.
 
-## 6. Updates & Contact
+## 6. Acceptable Use
+
+You agree not to misuse the platform, attempt unauthorized access to administrative workspaces, private records, or digital editions you have not bought, or submit harmful links, automated abuse, or deceptive content.
+
+## 7. Updates & Contact
 
 h1 Publishing may revise these Terms & Conditions as our publishing house evolves. Questions regarding these terms or rights inquiries can be directed to [press@h1publishing.com](mailto:press@h1publishing.com).`;
 
@@ -90,6 +100,6 @@ export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
   termsRequiredForNewUsers: true,
   termsTitle: 'Terms & Conditions',
   termsContent: DEFAULT_TERMS_CONTENT,
-  termsVersion: 1,
-  termsUpdatedDate: '2026-12-15',
+  termsVersion: 2,
+  termsUpdatedDate: '2026-12-25',
 };

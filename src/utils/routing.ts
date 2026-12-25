@@ -45,6 +45,9 @@ export function parseAppUrl(rawUrl: string): ParsedRoute {
   if (clean === '/terms') {
     return { view: 'terms', bookSlug: null, authorSlug: null, focusedNewsId: null };
   }
+  if (clean === '/privacy') {
+    return { view: 'privacy', bookSlug: null, authorSlug: null, focusedNewsId: null };
+  }
   if (clean === '/account') {
     return { view: 'account', bookSlug: null, authorSlug: null, focusedNewsId: null };
   }

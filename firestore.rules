@@ -537,5 +537,84 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isValidId(mediaId) && isAdmin();
     }
+
+    // --- Digital editions (flipbook e-books) ---
+    // The PDF itself is never stored: the admin's browser turns each page into an image.
+    // Page images are readable only by admins and by readers who were granted access.
+
+    function isValidEbookSettings(data) {
+      return data.keys().hasAll(['enabled', 'price', 'currency', 'pageCount', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['enabled', 'price', 'currency', 'pageCount', 'pageWidth', 'pageHeight', 'updatedAt', 'updatedBy'])
+        && data.enabled is bool
+        && data.price is number && data.price >= 0 && data.price <= 100000
+        && data.currency in ['USD', 'INR', 'EUR', 'GBP']
+        && data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 2000
+        // Sales can only be switched on once there are pages to read
+        && (data.enabled == false || (data.pageCount >= 1 && data.price > 0))
+        && (!('pageWidth' in data) || (data.pageWidth is int && data.pageWidth >= 1 && data.pageWidth <= 10000))
+        && (!('pageHeight' in data) || (data.pageHeight is int && data.pageHeight >= 1 && data.pageHeight <= 10000))
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidEbookPage(data, pageId) {
+      return data.keys().hasAll(['page', 'contentType', 'dataBase64', 'byteSize', 'width', 'height', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['page', 'contentType', 'dataBase64', 'byteSize', 'width', 'height', 'uploadedBy', 'createdAt'])
+        && pageId.matches('^p[0-9]{4}$')
+        && data.page is int && data.page >= 1 && data.page <= 2000
+        && data.contentType in ['image/jpeg', 'image/webp']
+        && data.dataBase64 is string && data.dataBase64.size() >= 4 && data.dataBase64.size() <= 920000
+        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 690000
+        && data.width is int && data.width >= 1 && data.width <= 4000
+        && data.height is int && data.height >= 1 && data.height <= 6000
+        && data.uploadedBy == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function hasEbookAccess(productId) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/ebookAccess/$(productId));
+    }
+
+    function isValidEbookAccess(data, uid, productId) {
+      return data.keys().hasAll(['productId', 'uid', 'email', 'source', 'grantedBy', 'grantedAt'])
+        && data.keys().hasOnly(['productId', 'uid', 'email', 'source', 'grantedBy', 'grantedAt'])
+        && data.productId == productId
+        && data.uid == uid
+        && isSafeEmail(data.email)
+        && data.source in ['manual']
+        && data.grantedBy == request.auth.uid
+        && data.grantedAt == request.time;
+    }
+
+    match /ebooks/{productId} {
+      // Price, page count and the on-sale switch are public so the book page can show them
+      allow get: if isValidId(productId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(productId) && isAdmin() && isValidEbookSettings(incoming());
+      allow delete: if isValidId(productId) && isAdmin();
+
+      match /pages/{pageId} {
+        allow get: if isValidId(productId) && (isAdmin() || hasEbookAccess(productId));
+        allow list: if isAdmin();
+        allow create, update: if isValidId(productId) && isAdmin() && isValidEbookPage(incoming(), pageId);
+        allow delete: if isValidId(productId) && isAdmin();
+      }
+    }
+
+    // Who may read which e-book. Only admins grant access for now; a payment
+    // webhook running with server credentials can write the same documents later.
+    match /users/{userId}/ebookAccess/{productId} {
+      allow get, list: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow create: if isValidId(userId) && isValidId(productId) && isAdmin()
+        && isValidEbookAccess(incoming(), userId, productId);
+      allow update: if false;
+      allow delete: if isValidId(userId) && isValidId(productId) && isAdmin();
+    }
+
+    // Lets the admin portal list every grant at once
+    match /{path=**}/ebookAccess/{accessId} {
+      allow list: if isAdmin();
+    }
   }
 }

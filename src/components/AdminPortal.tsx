@@ -49,6 +49,7 @@ import {
   updateNewsPost,
   updateProduct,
 } from '../services/firestoreService';
+import { deleteEbook } from '../services/ebookService';
 import {
   AdminRecord,
   BookHeroScrimOption,
@@ -77,6 +78,7 @@ import { SEO_TITLE_MAX_LENGTH, trimSeoTitle } from '../utils/seo';
 import { formatErrorMessage as formatSafeErrorMessage } from '../utils/errorMessage';
 import { SOCIAL_PLATFORMS } from '../utils/socialLinks';
 import { sanitizeExternalHttpUrl, sanitizeImageUrl } from '../utils/urlSanitizer';
+import { AdminEbookPanel } from './AdminEbookPanel';
 import { BookImage } from './BookImage';
 import { InlineMarkdown, MarkdownRenderer } from './MarkdownRenderer';
 import { SocialLinksRow } from './SocialLinksRow';
@@ -983,6 +985,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setErrorMsg(null);
     try {
       await deleteProduct(id);
+      // Remove the book's e-book pages too; the book itself is already gone if this fails
+      await deleteEbook(id).catch((err) => console.warn('E-book cleanup failed:', err));
       setConfirmDeleteId(null);
       setFeedback(`Deleted "${title}" from catalog.`);
       await onRefreshCatalog();
@@ -2933,6 +2937,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               )}
             </div>
           </div>
+
+          {editingId ? (
+            <AdminEbookPanel
+              key={editingId}
+              productId={editingId}
+              productTitle={form.title}
+              currentUser={currentUser}
+            />
+          ) : (
+            <p className="text-xs text-[#6B665D] border-t border-[#ECE8DF] pt-6">
+              Digital edition (flipbook e-book): create the book first, then edit it to upload its PDF.
+            </p>
+          )}
 
           {/* Publish Status + Submit */}
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#ECE8DF] pt-4">
