@@ -1,5 +1,11 @@
 import { AUTHOR_BIOS } from '../data/catalogSeed';
-import { AppView, BookProduct, slugifyAuthorName } from '../types/store';
+import {
+  AppView,
+  BookProduct,
+  getAuthorPath,
+  getBookSlug,
+  slugifyAuthorName,
+} from '../types/store';
 import { sanitizeImageUrl } from './urlSanitizer';
 import { stripMarkdownSyntax } from '../components/MarkdownRenderer';
 
@@ -92,6 +98,8 @@ export interface SeoParams {
   selectedBook: BookProduct | null;
   selectedAuthorSlug: string | null;
   books: BookProduct[];
+  /** False while the catalog is still loading or unavailable, so "missing" pages are not final. */
+  catalogReady?: boolean;
   pathname?: string;
   origin?: string;
 }
@@ -109,6 +117,7 @@ export interface ComputedSeo {
   bookAuthor?: string;
   bookIsbn?: string;
   bookReleaseDate?: string;
+  noIndex?: boolean;
   jsonLd: Record<string, unknown>;
 }
 
@@ -117,6 +126,7 @@ export function buildRouteSeo({
   selectedBook,
   selectedAuthorSlug,
   books,
+  catalogReady = true,
   pathname,
   origin,
 }: SeoParams): ComputedSeo {
@@ -125,7 +135,23 @@ export function buildRouteSeo({
     pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
   const pathOnly = rawPathname.split(/[?#]/)[0] || '/';
   const normalizedPath = pathOnly.replace(/\/+$/, '') || '/';
-  const canonicalPath = normalizedPath === '/index.html' ? '/' : normalizedPath;
+  const matchedAuthorBook = selectedAuthorSlug
+    ? books.find(
+        (b) =>
+          slugifyAuthorName(b.author?.trim() || 'h1 Editorial') ===
+          selectedAuthorSlug.toLowerCase()
+      )
+    : undefined;
+
+  // Pages reachable at several addresses all point search engines at one of them
+  let canonicalPath = normalizedPath === '/index.html' ? '/' : normalizedPath;
+  if (view === 'product' && selectedBook) {
+    canonicalPath = `/books/${encodeURIComponent(getBookSlug(selectedBook))}`;
+  } else if (view === 'contact' || view === 'authors' || view === 'author') {
+    canonicalPath = selectedAuthorSlug
+      ? getAuthorPath(selectedAuthorSlug.toLowerCase())
+      : '/contact';
+  }
   const canonicalUrl = `${siteOrigin}${canonicalPath}`;
 
   if (view === 'product' && selectedBook) {
@@ -138,7 +164,10 @@ export function buildRouteSeo({
       selectedBook.images.find((img) => Boolean(img) && !img.startsWith('plate://')) ||
       DEFAULT_SOCIAL_IMAGE_PATH;
     const imageUrl = toAbsoluteUrl(primaryCover, origin);
-    const pubYear = selectedBook.publicationYear || 2026;
+    // Only state a date the book record actually has
+    const pubYear = selectedBook.publicationYear
+      ? String(selectedBook.publicationYear)
+      : undefined;
     const authorName = selectedBook.author?.trim() || 'h1 Editorial';
     const publisherName = selectedBook.publisher?.trim() || SITE_NAME;
 
@@ -150,7 +179,6 @@ export function buildRouteSeo({
       url: canonicalUrl,
       image: imageUrl,
       genre: selectedBook.category,
-      datePublished: String(pubYear),
       author: {
         '@type': 'Person',
         name: authorName,
@@ -161,6 +189,9 @@ export function buildRouteSeo({
       },
     };
 
+    if (pubYear) {
+      jsonLd.datePublished = pubYear;
+    }
     if (selectedBook.isbn?.trim()) {
       jsonLd.isbn = selectedBook.isbn.trim();
     }
@@ -193,28 +224,32 @@ export function buildRouteSeo({
       ogImage: imageUrl,
       bookAuthor: authorName,
       bookIsbn: selectedBook.isbn?.trim() || undefined,
-      bookReleaseDate: String(pubYear),
+      bookReleaseDate: pubYear,
       jsonLd,
     };
   }
 
   let pageTitle = DEFAULT_TITLE;
   let pageDescription = DEFAULT_DESCRIPTION;
+  let noIndex = false;
 
   if (view === 'books') {
     pageTitle = 'Publications Archive — h1 Publishing';
     pageDescription =
       'Browse the complete alphabetical archive of architectural monographs, botanical field editions, critical essays, and fiction from h1 Publishing.';
   } else if ((view === 'author' || view === 'contact') && selectedAuthorSlug) {
-    const matchedBook = books.find(
-      (b) => slugifyAuthorName(b.author?.trim() || 'h1 Editorial') === selectedAuthorSlug
-    );
-    const authorName = matchedBook?.author?.trim() || 'h1 Editorial';
-    const bioMeta = AUTHOR_BIOS[authorName];
-    pageTitle = `${authorName} — Author Profile | h1 Publishing`;
-    pageDescription = bioMeta
-      ? normalizeDescription(bioMeta.bio)
-      : `Explore published monographs and author profile for ${authorName} at h1 Publishing.`;
+    if (matchedAuthorBook) {
+      const authorName = matchedAuthorBook.author?.trim() || 'h1 Editorial';
+      const bioMeta = AUTHOR_BIOS[authorName];
+      pageTitle = `${authorName} — Author Profile | h1 Publishing`;
+      pageDescription = bioMeta
+        ? normalizeDescription(bioMeta.bio)
+        : `Explore published monographs and author profile for ${authorName} at h1 Publishing.`;
+    } else {
+      pageTitle = 'Author Not Found — h1 Publishing';
+      pageDescription = 'Meet the authors published by h1 Publishing.';
+      noIndex = catalogReady;
+    }
   } else if (view === 'contact' || view === 'authors') {
     pageTitle = 'Contact & Authors — h1 Publishing';
     pageDescription =
@@ -234,13 +269,20 @@ export function buildRouteSeo({
   } else if (view === 'account') {
     pageTitle = 'Account — h1 Publishing';
     pageDescription = 'Sign in to manage your h1 Publishing reader profile.';
+    noIndex = true;
   } else if (view === 'admin') {
     pageTitle = 'Editorial Admin — h1 Publishing';
     pageDescription =
       'Manage publications, home carousel selection, release news, and settings for h1 Publishing.';
+    noIndex = true;
   } else if (view === 'product' && !selectedBook) {
     pageTitle = 'Publication Not Found — h1 Publishing';
     pageDescription = 'Explore our catalog of independent literary editions at h1 Publishing.';
+    noIndex = catalogReady;
+  } else if (view === 'not-found') {
+    pageTitle = 'Page Not Found — h1 Publishing';
+    pageDescription = 'Explore our catalog of independent literary editions at h1 Publishing.';
+    noIndex = true;
   }
 
   const defaultImageUrl = toAbsoluteUrl(DEFAULT_SOCIAL_IMAGE_PATH, origin);
@@ -255,6 +297,7 @@ export function buildRouteSeo({
     ogTitle: pageTitle,
     ogDescription: pageDescription,
     ogImage: defaultImageUrl,
+    noIndex,
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'Organization',
@@ -298,6 +341,9 @@ export function renderSeoHeadTags(seo: ComputedSeo): string {
     `<meta property="og:image" content="${escapeHtmlAttr(seo.ogImage)}" />`,
   ];
 
+  if (seo.noIndex) {
+    tags.push(`<meta name="robots" content="noindex" />`);
+  }
   if (seo.bookAuthor) {
     tags.push(`<meta property="book:author" content="${escapeHtmlAttr(seo.bookAuthor)}" />`);
   }
@@ -379,6 +425,7 @@ export function applyRouteSeo(params: SeoParams): void {
   document.title = seo.title;
 
   upsertMetaTag('name', 'description', seo.description);
+  upsertMetaTag('name', 'robots', seo.noIndex ? 'noindex' : undefined);
   upsertMetaTag('property', 'og:type', seo.ogType);
   upsertMetaTag('property', 'og:site_name', seo.ogSiteName);
   upsertMetaTag('property', 'og:url', seo.ogUrl);

@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import { Check, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { updateUserAccountDetails } from '../services/firestoreService';
 import { AppView, UserAccount } from '../types/store';
+import { formatErrorMessage } from '../utils/errorMessage';
 
 interface AccountPageProps {
   currentUser: User | null;
@@ -70,7 +71,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       });
       setSavedNotice('Account details saved.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save account details.');
+      setErrorMsg(formatErrorMessage(err, 'Unable to save account details.'));
     } finally {
       setSaving(false);
     }
@@ -94,9 +95,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       await onSignInGoogle();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Sign-in could not be completed. Please allow popups and try again.'
+        formatErrorMessage(
+          err,
+          'Sign-in could not be completed. Please allow popups and try again.'
+        )
       );
     } finally {
       setSigningIn(false);

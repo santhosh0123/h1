@@ -1,4 +1,4 @@
-import { AppView, BookProduct, getBookSlug, slugifyBookTitle } from '../types/store';
+import { AppView, BookProduct, extractAsciiBookSlug, getBookSlug } from '../types/store';
 
 export interface ParsedRoute {
   view: AppView;
@@ -51,7 +51,10 @@ export function parseAppUrl(rawUrl: string): ParsedRoute {
   if (clean === '/admin') {
     return { view: 'admin', bookSlug: null, authorSlug: null, focusedNewsId: null };
   }
-  return { view: 'home', bookSlug: null, authorSlug: null, focusedNewsId: null };
+  if (clean === '/') {
+    return { view: 'home', bookSlug: null, authorSlug: null, focusedNewsId: null };
+  }
+  return { view: 'not-found', bookSlug: null, authorSlug: null, focusedNewsId: null };
 }
 
 function safeDecodeUri(value: string): string {
@@ -68,12 +71,11 @@ export function findBookBySlug(
 ): BookProduct | null {
   if (!selectedBookSlug) return null;
   const target = selectedBookSlug.toLowerCase();
+  // A book's own address always wins over another book's title or id fallback
   return (
-    books.find(
-      (b) =>
-        getBookSlug(b).toLowerCase() === target ||
-        slugifyBookTitle(b.title) === target ||
-        b.id.toLowerCase() === target
-    ) ?? null
+    books.find((b) => getBookSlug(b).toLowerCase() === target) ??
+    books.find((b) => b.id.toLowerCase() === target) ??
+    books.find((b) => extractAsciiBookSlug(b.title) === target) ??
+    null
   );
 }

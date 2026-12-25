@@ -1,22 +1,25 @@
-import React from 'react';
 import { renderToString } from 'react-dom/server';
 import {
   fetchMediaAssetRest,
   fetchSsrStorefrontData,
   type StoredMediaAsset,
 } from '../server/firestoreRest';
+import { injectPageIntoTemplate } from '../server/htmlTemplate';
 import App from './App';
-import { STARTER_CATALOG } from './data/catalogSeed';
 import type { InitialStorefrontData } from './types/store';
-import { getBookSlug, slugifyBookTitle } from './types/store';
+import { getAuthorPath, getBookSlug, slugifyAuthorName } from './types/store';
 import { findBookBySlug, parseAppUrl } from './utils/routing';
 import { buildRouteSeo, renderSeoHeadTags } from './utils/seo';
 
-export interface SsrRenderResult {
-  appHtml: string;
-  seoTagsHtml: string;
-  initialData: InitialStorefrontData;
+export interface SsrPageResult {
+  /** 404 for pages that do not exist, 503 when Firestore could not say whether they do. */
+  status: 200 | 404 | 503;
+  /** False when some storefront data was unavailable, so the page must not be cached. */
+  complete: boolean;
+  html: string;
 }
+
+export const MEDIA_PATH_RE = /^\/media\/([^/]+)\/?$/;
 
 export async function getMediaAsset(
   mediaId: string
@@ -24,62 +27,74 @@ export async function getMediaAsset(
   return fetchMediaAssetRest(mediaId);
 }
 
-export async function listBookRoutes(
-  preloaded?: InitialStorefrontData
-): Promise<string[]> {
-  const initialData = preloaded ?? (await fetchSsrStorefrontData());
-  const effectiveCatalog = initialData.hasCloudProducts
-    ? initialData.products
-    : STARTER_CATALOG;
-  const activeBooks = effectiveCatalog.filter((b) => b.isActive);
-  const slugs = new Set<string>();
-  for (const book of activeBooks) {
-    const primary = getBookSlug(book).trim();
-    if (primary && !/[\\/:*?"<>|#]/.test(primary)) {
-      slugs.add(primary);
-    }
-    const titleSlug = slugifyBookTitle(book.title).trim();
-    if (
-      titleSlug &&
-      /^[a-z0-9-]+$/.test(titleSlug) &&
-      titleSlug !== primary &&
-      titleSlug !== 'edition'
-    ) {
-      slugs.add(titleSlug);
-    }
-  }
-  return Array.from(slugs).map((slug) => `/books/${slug}`);
+export async function loadStorefrontData(): Promise<InitialStorefrontData> {
+  return fetchSsrStorefrontData();
 }
 
-export async function renderRequest(
+export function isStorefrontDataComplete(data: InitialStorefrontData): boolean {
+  return data.productsLoaded && data.newsLoaded && data.settingsLoaded;
+}
+
+/** Paths of every page that depends on the catalog, one per book and author. */
+export function listCatalogRoutes(data: InitialStorefrontData): {
+  books: string[];
+  authors: string[];
+} {
+  const books = new Set<string>();
+  const authors = new Set<string>();
+  for (const book of data.products) {
+    if (!book.isActive) continue;
+    books.add(`/books/${encodeURIComponent(getBookSlug(book))}`);
+    authors.add(getAuthorPath(slugifyAuthorName(book.author?.trim() || 'h1 Editorial')));
+  }
+  return { books: Array.from(books), authors: Array.from(authors) };
+}
+
+export async function renderPage(
   url: string,
   origin: string,
+  template: string,
   preloaded?: InitialStorefrontData
-): Promise<SsrRenderResult> {
+): Promise<SsrPageResult> {
   const initialData = preloaded ?? (await fetchSsrStorefrontData());
   const parsed = parseAppUrl(url);
-  const effectiveCatalog = initialData.hasCloudProducts
-    ? initialData.products
-    : STARTER_CATALOG;
-  const activeBooks = effectiveCatalog.filter((b) => b.isActive);
-  const selectedBook = findBookBySlug(effectiveCatalog, parsed.bookSlug);
+  const activeBooks = initialData.products.filter((b) => b.isActive);
+  const selectedBook = findBookBySlug(activeBooks, parsed.bookSlug);
 
-  const seo = buildRouteSeo({
-    view: parsed.view,
-    selectedBook,
-    selectedAuthorSlug: parsed.authorSlug,
-    books: activeBooks,
-    pathname: url,
-    origin,
-  });
+  const authorSlug = parsed.authorSlug?.toLowerCase();
+  const isMissingBook = parsed.view === 'product' && !selectedBook;
+  const isMissingAuthor = Boolean(
+    authorSlug &&
+      !activeBooks.some(
+        (b) => slugifyAuthorName(b.author?.trim() || 'h1 Editorial') === authorSlug
+      )
+  );
 
+  let status: SsrPageResult['status'] = 200;
+  if (parsed.view === 'not-found') {
+    status = 404;
+  } else if (isMissingBook || isMissingAuthor) {
+    status = initialData.productsLoaded ? 404 : 503;
+  }
+
+  const seoTagsHtml = renderSeoHeadTags(
+    buildRouteSeo({
+      view: parsed.view,
+      selectedBook,
+      selectedAuthorSlug: parsed.authorSlug,
+      books: activeBooks,
+      catalogReady: initialData.productsLoaded,
+      pathname: url,
+      origin,
+    })
+  );
   const appHtml = renderToString(
     <App initialPath={url} initialData={initialData} />
   );
 
   return {
-    appHtml,
-    seoTagsHtml: renderSeoHeadTags(seo),
-    initialData,
+    status,
+    complete: isStorefrontDataComplete(initialData),
+    html: injectPageIntoTemplate(template, { appHtml, seoTagsHtml, initialData }, url),
   };
 }

@@ -26,11 +26,14 @@ interface RenderInlineOptions {
   allowLinks?: boolean;
 }
 
+// Pasted text can carry lone CRs or Unicode line/paragraph separators, which regex `.` never matches
+function splitMarkdownLines(text: string): string[] {
+  return text.split(/\r\n|[\n\r\u2028\u2029]/);
+}
+
 export function stripBlockPrefixes(text: string): string {
   if (!text) return '';
-  return text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
+  return splitMarkdownLines(text)
     .map((line) => line.trim())
     .filter((line) => line && !/^(-{3,}|\*{3,}|```.*)$/.test(line))
     .map((line) =>
@@ -189,7 +192,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   variant = 'default',
   preserveLineBreaks = false,
 }) => {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const lines = splitMarkdownLines(content);
   const blocks: React.ReactNode[] = [];
   let i = 0;
   let seenFirstParagraph = false;
@@ -376,6 +379,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       !/^(#{1,4}\s+|>\s?|[-*]\s+|\d+\.\s+|```|(-{3,}|\*{3,})$)/.test(lines[i].trim())
     ) {
       paraLines.push(lines[i].trim());
+      i++;
+    }
+    if (paraLines.length === 0) {
+      // No block matched this line: render it as text so the loop always advances
+      paraLines.push(trimmed);
       i++;
     }
 

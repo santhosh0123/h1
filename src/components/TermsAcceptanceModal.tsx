@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import { Check, LogOut, ShieldCheck } from 'lucide-react';
 import { acceptUserTermsAndSyncProfile } from '../services/firestoreService';
 import { StorefrontSettings, UserAccount } from '../types/store';
+import { formatErrorMessage } from '../utils/errorMessage';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface TermsAcceptanceModalProps {
@@ -60,9 +61,10 @@ export const TermsAcceptanceModal: React.FC<TermsAcceptanceModalProps> = ({
       onAccepted(updated);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Could not save your acceptance right now. Please try again.'
+        formatErrorMessage(
+          err,
+          'Could not save your acceptance right now. Please try again.'
+        )
       );
     } finally {
       setSubmitting(false);
@@ -77,9 +79,7 @@ export const TermsAcceptanceModal: React.FC<TermsAcceptanceModalProps> = ({
       await onDeclineSignOut();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Could not sign out right now. Please try again.'
+        formatErrorMessage(err, 'Could not sign out right now. Please try again.')
       );
     } finally {
       setDeclining(false);

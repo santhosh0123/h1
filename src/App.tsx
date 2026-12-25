@@ -32,6 +32,7 @@ import {
 import {
   AppView,
   BookProduct,
+  getAuthorPath,
   getBookSlug,
   InitialStorefrontData,
   NewsPost,
@@ -59,6 +60,29 @@ function pushAppUrl(path: string) {
   if (currentUrl !== nextUrl) {
     window.history.pushState({}, '', nextUrl);
   }
+}
+
+function LoadFailedNotice({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="max-w-md mx-auto py-16 px-4 text-center space-y-4">
+      <p className="text-sm text-[#5A5751]">
+        {message} Please check your connection and try again.
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="inline-flex items-center px-5 py-2.5 text-sm font-medium bg-[#161615] hover:bg-[#B83B28] text-white rounded-lg transition-colors cursor-pointer"
+      >
+        Try Again
+      </button>
+    </div>
+  );
 }
 
 export default function App({ initialPath, initialData }: AppProps = {}) {
@@ -89,6 +113,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
   const [userAccount, setUserAccount] = useState<UserAccount | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [accountLookupFailed, setAccountLookupFailed] = useState<boolean>(false);
   const signInPendingRef = useRef<Promise<User | null> | null>(null);
 
   const [cloudProducts, setCloudProducts] = useState<BookProduct[]>(
@@ -97,18 +122,18 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
   const [hasCloudProducts, setHasCloudProducts] = useState<boolean>(() =>
     Boolean(initialData?.hasCloudProducts)
   );
-  const [catalogLoading, setCatalogLoading] = useState<boolean>(() =>
-    initialData ? false : true
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(
+    () => !initialData?.productsLoaded
   );
+  const [catalogError, setCatalogError] = useState<boolean>(false);
   const [cloudNews, setCloudNews] = useState<NewsPost[]>(
     () => initialData?.news ?? []
   );
   const [hasCloudNews, setHasCloudNews] = useState<boolean>(() =>
     Boolean(initialData?.hasCloudNews)
   );
-  const [newsLoading, setNewsLoading] = useState<boolean>(() =>
-    initialData ? false : true
-  );
+  const [newsLoading, setNewsLoading] = useState<boolean>(() => !initialData?.newsLoaded);
+  const [newsError, setNewsError] = useState<boolean>(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     'catalog' | 'carousel' | 'footer' | 'news' | 'terms' | 'users' | 'settings'
   >('catalog');
@@ -118,24 +143,35 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
   const [settingsLoaded, setSettingsLoaded] = useState<boolean>(() =>
     Boolean(initialData?.settingsLoaded)
   );
+  // Settings baked into the page can be days old, so admins may only save over a fresh copy
+  const [settingsFresh, setSettingsFresh] = useState<boolean>(false);
   const storefrontSettingsRef = useRef<StorefrontSettings>(
     initialData?.settings ?? DEFAULT_STOREFRONT_SETTINGS
   );
   const settingsLoadedRef = useRef<boolean>(Boolean(initialData?.settingsLoaded));
   const settingsPromiseRef = useRef<Promise<StorefrontSettings> | null>(null);
-  const hasHydratedProductsRef = useRef<boolean>(Boolean(initialData?.hasCloudProducts));
-  const hasHydratedNewsRef = useRef<boolean>(Boolean(initialData?.hasCloudNews));
+  const hasHydratedProductsRef = useRef<boolean>(Boolean(initialData?.productsLoaded));
+  const hasHydratedNewsRef = useRef<boolean>(Boolean(initialData?.newsLoaded));
+  const authChangeIdRef = useRef<number>(0);
   const lastTrackedPathRef = useRef<string | null>(null);
 
   const loadStorefrontSettingsOnce = useCallback(() => {
     if (!settingsPromiseRef.current) {
-      settingsPromiseRef.current = fetchStorefrontSettings().then((loaded) => {
-        storefrontSettingsRef.current = loaded;
-        settingsLoadedRef.current = true;
-        setStorefrontSettings(loaded);
-        setSettingsLoaded(true);
-        return loaded;
-      });
+      settingsPromiseRef.current = fetchStorefrontSettings().then(
+        (loaded) => {
+          storefrontSettingsRef.current = loaded;
+          settingsLoadedRef.current = true;
+          setStorefrontSettings(loaded);
+          setSettingsLoaded(true);
+          setSettingsFresh(true);
+          return loaded;
+        },
+        (err) => {
+          // Forget the failure so the next call tries again
+          settingsPromiseRef.current = null;
+          throw err;
+        }
+      );
     }
     return settingsPromiseRef.current;
   }, []);
@@ -163,34 +199,40 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
     let active = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
+      authChangeIdRef.current += 1;
+      const changeId = authChangeIdRef.current;
+      // True once the user has signed out or switched accounts while lookups were running
+      const isStale = () => !active || changeId !== authChangeIdRef.current;
       setCurrentUser(user);
+      setAccountLookupFailed(false);
       if (user) {
+        // Role and terms status are unknown until the lookups below finish
+        setAuthLoading(true);
         try {
           const [adminFlag, activeSettings] = await Promise.all([
             checkIsAdmin(user.uid, user.email, user.emailVerified),
             settingsLoadedRef.current
               ? Promise.resolve(storefrontSettingsRef.current)
-              : loadStorefrontSettingsOnce(),
+              : loadStorefrontSettingsOnce().catch(() => null),
           ]);
           const syncedAccount = await syncUserAccountFromGoogle(user, {
             skipAutoCreateIfMissing:
-              !adminFlag && activeSettings.termsRequiredForNewUsers,
+              !adminFlag && (activeSettings?.termsRequiredForNewUsers ?? true),
           });
-          if (!active) return;
+          if (isStale()) return;
           setIsAdmin(adminFlag);
           setUserAccount(syncedAccount);
         } catch {
-          if (!active) return;
+          if (isStale()) return;
           setUserAccount(null);
           setIsAdmin(false);
+          setAccountLookupFailed(true);
         }
       } else {
         setUserAccount(null);
         setIsAdmin(false);
       }
-      if (active) {
-        setAuthLoading(false);
-      }
+      setAuthLoading(false);
     });
     return () => {
       active = false;
@@ -214,21 +256,14 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
       const items = isAdmin
         ? await fetchAllProductsAdmin()
         : await fetchPublicProducts();
-      if (items.length > 0) {
-        hasHydratedProductsRef.current = true;
-        setCloudProducts(items);
-        setHasCloudProducts(true);
-      } else {
-        hasHydratedProductsRef.current = false;
-        setCloudProducts([]);
-        setHasCloudProducts(false);
-      }
+      hasHydratedProductsRef.current = true;
+      setCloudProducts(items);
+      setHasCloudProducts(items.length > 0);
+      setCatalogError(false);
     } catch (err) {
+      // Keep whatever is already on the page
       console.error('Failed to fetch catalog:', err);
-      if (!hasHydratedProductsRef.current) {
-        setCloudProducts([]);
-        setHasCloudProducts(false);
-      }
+      setCatalogError(true);
     } finally {
       setCatalogLoading(false);
     }
@@ -242,21 +277,14 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
       const items = isAdmin
         ? await fetchAllNewsAdmin()
         : await fetchPublicNews();
-      if (items.length > 0) {
-        hasHydratedNewsRef.current = true;
-        setCloudNews(items);
-        setHasCloudNews(true);
-      } else {
-        hasHydratedNewsRef.current = false;
-        setCloudNews([]);
-        setHasCloudNews(false);
-      }
+      hasHydratedNewsRef.current = true;
+      setCloudNews(items);
+      setHasCloudNews(items.length > 0);
+      setNewsError(false);
     } catch (err) {
+      // Keep whatever is already on the page
       console.error('Failed to fetch news:', err);
-      if (!hasHydratedNewsRef.current) {
-        setCloudNews([]);
-        setHasCloudNews(false);
-      }
+      setNewsError(true);
     } finally {
       setNewsLoading(false);
     }
@@ -269,25 +297,37 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
     }
   }, [authLoading, loadCatalog, loadNews]);
 
+  // Load the live settings, retrying a few times if the connection is unreliable
   useEffect(() => {
-    void loadStorefrontSettingsOnce();
+    let timer: number | undefined;
+    let cancelled = false;
+    const attemptLoad = (retriesLeft: number, delayMs: number) => {
+      loadStorefrontSettingsOnce().catch(() => {
+        if (cancelled || retriesLeft === 0) return;
+        timer = window.setTimeout(
+          () => attemptLoad(retriesLeft - 1, delayMs * 2),
+          delayMs
+        );
+      });
+    };
+    attemptLoad(3, 2000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [loadStorefrontSettingsOnce]);
 
-  const effectiveCatalog = useMemo(() => {
-    return hasCloudProducts ? cloudProducts : STARTER_CATALOG;
-  }, [hasCloudProducts, cloudProducts]);
-
   const activeStorefrontBooks = useMemo(() => {
-    return effectiveCatalog.filter((b) => b.isActive);
-  }, [effectiveCatalog]);
-
-  const effectiveNews = useMemo(() => {
-    return hasCloudNews ? cloudNews : STARTER_NEWS;
-  }, [hasCloudNews, cloudNews]);
+    return cloudProducts.filter((b) => b.isActive);
+  }, [cloudProducts]);
 
   const publicNewsPosts = useMemo(() => {
-    return effectiveNews.filter((post) => post.isPublished);
-  }, [effectiveNews]);
+    return cloudNews.filter((post) => post.isPublished);
+  }, [cloudNews]);
+
+  // Failures only matter to visitors when there is nothing already loaded to show
+  const catalogUnavailable = catalogError && !hasHydratedProductsRef.current;
+  const newsUnavailable = newsError && !hasHydratedNewsRef.current;
 
   const groupedByCategory = useMemo(() => {
     const groups = new Map<string, { label: string; books: BookProduct[] }>();
@@ -364,8 +404,8 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
 
   const selectedBook = useMemo(() => {
     if (!selectedBookSlug) return null;
-    return findBookBySlug(effectiveCatalog, selectedBookSlug);
-  }, [selectedBookSlug, effectiveCatalog]);
+    return findBookBySlug(cloudProducts, selectedBookSlug);
+  }, [selectedBookSlug, cloudProducts]);
 
   const relatedBooks = useMemo(() => {
     if (!selectedBook) return [];
@@ -400,6 +440,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
       selectedBook,
       selectedAuthorSlug,
       books: activeStorefrontBooks,
+      catalogReady: !catalogLoading && !catalogUnavailable,
     });
 
     if (typeof window === 'undefined') return;
@@ -426,7 +467,14 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
         authorSlug: selectedAuthorSlug,
       });
     }
-  }, [view, selectedBook, selectedAuthorSlug, activeStorefrontBooks]);
+  }, [
+    view,
+    selectedBook,
+    selectedAuthorSlug,
+    activeStorefrontBooks,
+    catalogLoading,
+    catalogUnavailable,
+  ]);
 
   const handleNavigate = (nextView: AppView) => {
     if (nextView === 'admin' && !isAdmin) {
@@ -551,7 +599,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
     const slug = slugifyAuthorName(authorName);
     setSelectedAuthorSlug(slug);
     setView('contact');
-    pushAppUrl(`/contact/${slug}`);
+    pushAppUrl(getAuthorPath(slug));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -559,7 +607,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
     const slug = slugifyAuthorName(authorName);
     setSelectedAuthorSlug(slug);
     setView('contact');
-    pushAppUrl(`/contact/${slug}`);
+    pushAppUrl(getAuthorPath(slug));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -614,6 +662,7 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
 
   const showTermsAcceptanceModal = Boolean(
     !authLoading &&
+      !accountLookupFailed &&
       settingsLoaded &&
       currentUser &&
       currentUser.emailVerified &&
@@ -714,6 +763,13 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
                 <div className="py-16 text-center text-sm text-[#6B665D]">
                   Loading h1 Publishing archive...
                 </div>
+              ) : catalogUnavailable ? (
+                <div className="border-t border-[#E5E1D8] mt-4">
+                  <LoadFailedNotice
+                    message="Our catalog could not be loaded."
+                    onRetry={() => void loadCatalog()}
+                  />
+                </div>
               ) : groupedByCategory.length === 0 ? (
                 <div className="py-16 text-center space-y-2 border-t border-[#E5E1D8] mt-4">
                   <h2 className="font-serif text-2xl font-semibold text-[#161615]">
@@ -784,7 +840,16 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
           </main>
         )}
 
-        {view === 'books' && (
+        {view === 'books' && catalogUnavailable && !catalogLoading && (
+          <main className="flex-1">
+            <LoadFailedNotice
+              message="Our catalog could not be loaded."
+              onRetry={() => void loadCatalog()}
+            />
+          </main>
+        )}
+
+        {view === 'books' && !(catalogUnavailable && !catalogLoading) && (
           <div className="flex-1">
             <BooksIndexPage
               books={activeStorefrontBooks}
@@ -808,7 +873,16 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
           </div>
         )}
 
-        {view === 'news' && (
+        {view === 'news' && newsUnavailable && !newsLoading && (
+          <main className="flex-1">
+            <LoadFailedNotice
+              message="Our news could not be loaded."
+              onRetry={() => void loadNews()}
+            />
+          </main>
+        )}
+
+        {view === 'news' && !(newsUnavailable && !newsLoading) && (
           <div className="flex-1">
             <NewsPage
               posts={publicNewsPosts}
@@ -859,6 +933,11 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
           <main className="flex-1 max-w-[1280px] mx-auto px-4 sm:px-8 py-20 text-center space-y-4">
             {catalogLoading ? (
               <p className="text-sm text-[#6B665D]">Loading edition details...</p>
+            ) : catalogUnavailable ? (
+              <LoadFailedNotice
+                message="This edition could not be loaded."
+                onRetry={() => void loadCatalog()}
+              />
             ) : (
               <div className="max-w-md mx-auto bg-white border border-[#E5E1D8] rounded-xl p-8 space-y-4">
                 <h1 className="font-serif text-2xl font-semibold text-[#161615]">
@@ -877,6 +956,27 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
                 </button>
               </div>
             )}
+          </main>
+        )}
+
+        {view === 'not-found' && (
+          <main className="flex-1 max-w-[1280px] mx-auto px-4 sm:px-8 py-20 text-center">
+            <div className="max-w-md mx-auto bg-white border border-[#E5E1D8] rounded-xl p-8 space-y-4">
+              <h1 className="font-serif text-2xl font-semibold text-[#161615]">
+                Page Not Found
+              </h1>
+              <p className="text-sm text-[#5A5751]">
+                There is nothing at this address. It may have moved or been mistyped.
+              </p>
+              <button
+                type="button"
+                onClick={() => handleNavigate('home')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#161615] hover:bg-[#B83B28] text-white rounded-lg transition-colors cursor-pointer"
+              >
+                <span>Go to the Homepage</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </main>
         )}
 
@@ -901,11 +1001,13 @@ export default function App({ initialPath, initialData }: AppProps = {}) {
               currentUser={currentUser}
               isAdmin={isAdmin}
               authLoading={authLoading}
-              products={effectiveCatalog}
-              hasCloudProducts={hasCloudProducts}
-              newsPosts={effectiveNews}
-              hasCloudNews={hasCloudNews}
+              products={cloudProducts}
+              canSeedCatalog={!hasCloudProducts && !catalogLoading && !catalogError}
+              newsPosts={cloudNews}
+              canSeedNews={!hasCloudNews && !newsLoading && !newsError}
               storefrontSettings={storefrontSettings}
+              settingsReady={settingsFresh}
+              onReloadSettings={loadStorefrontSettingsOnce}
               initialTab={adminInitialTab}
               onSignInGoogle={handleSignInGoogle}
               onSignOut={handleSignOut}

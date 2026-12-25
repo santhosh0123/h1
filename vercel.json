@@ -3,6 +3,11 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/ssr.js": {
+      "includeFiles": "dist-ssr/template.html"
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
@@ -37,7 +42,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "/index.html"
+      "destination": "/api/ssr?__path=/$1"
     }
   ]
 }

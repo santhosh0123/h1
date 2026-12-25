@@ -60,6 +60,7 @@ import {
   DEFAULT_LANGUAGES,
   DEFAULT_PRODUCTION_SPECS,
   extractAsciiBookSlug,
+  findBookUsingSlug,
   FooterColumnItem,
   FooterNavLinkItem,
   getBookSlug,
@@ -73,7 +74,9 @@ import {
   UserAccount,
 } from '../types/store';
 import { SEO_TITLE_MAX_LENGTH, trimSeoTitle } from '../utils/seo';
+import { formatErrorMessage as formatSafeErrorMessage } from '../utils/errorMessage';
 import { SOCIAL_PLATFORMS } from '../utils/socialLinks';
+import { sanitizeExternalHttpUrl, sanitizeImageUrl } from '../utils/urlSanitizer';
 import { BookImage } from './BookImage';
 import { InlineMarkdown, MarkdownRenderer } from './MarkdownRenderer';
 import { SocialLinksRow } from './SocialLinksRow';
@@ -83,10 +86,15 @@ interface AdminPortalProps {
   isAdmin: boolean;
   authLoading: boolean;
   products: BookProduct[];
-  hasCloudProducts: boolean;
+  /** True only when the catalog loaded and is really empty. */
+  canSeedCatalog: boolean;
   newsPosts: NewsPost[];
-  hasCloudNews: boolean;
+  /** True only when news loaded and is really empty. */
+  canSeedNews: boolean;
   storefrontSettings: StorefrontSettings;
+  /** False until the live settings have been read, so older values are never saved over them. */
+  settingsReady: boolean;
+  onReloadSettings: () => Promise<StorefrontSettings>;
   initialTab?: 'catalog' | 'carousel' | 'footer' | 'news' | 'terms' | 'users' | 'settings';
   onSignInGoogle: () => Promise<User | null>;
   onSignOut: () => Promise<void>;
@@ -139,9 +147,10 @@ const EMPTY_FORM_STATE: ProductFormState = {
   author: '',
   language: '',
   isbn: '',
-  format: 'Linen Hardcover',
-  pagesStr: '240',
-  publicationYearStr: '2026',
+  // Left blank on purpose: guesses here end up in the book's search-engine data
+  format: '',
+  pagesStr: '',
+  publicationYearStr: String(new Date().getFullYear()),
   publisher: 'h1 Publishing',
   amazonUrl: '',
   secondaryUrl: '',
@@ -158,20 +167,16 @@ const EMPTY_FORM_STATE: ProductFormState = {
 };
 
 function formatErrorMessage(err: unknown, fallback: string): string {
-  if (!(err instanceof Error)) return fallback;
-  try {
-    const parsed = JSON.parse(err.message) as {
-      error?: string;
-      path?: string;
-      operationType?: string;
-    };
-    if (parsed && typeof parsed.error === 'string') {
-      return `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
-    }
-  } catch {
-    // Plain error message
-  }
-  return err.message || fallback;
+  return formatSafeErrorMessage(err, fallback, { includePath: true });
+}
+
+/** Mirrors the clean-up done on save, so an address is rejected here instead of vanishing there. */
+function isUsableImage(raw: string): boolean {
+  return !raw.trim() || Boolean(sanitizeImageUrl(raw));
+}
+
+function isUsableLink(raw: string): boolean {
+  return !raw.trim() || Boolean(sanitizeExternalHttpUrl(raw));
 }
 
 interface NewsFormState {
@@ -197,10 +202,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   isAdmin,
   authLoading,
   products,
-  hasCloudProducts,
+  canSeedCatalog,
   newsPosts,
-  hasCloudNews,
+  canSeedNews,
   storefrontSettings,
+  settingsReady,
+  onReloadSettings,
   initialTab = 'catalog',
   onSignInGoogle,
   onSignOut,
@@ -648,7 +655,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       isbn: book.isbn || '',
       format: book.format || '',
       pagesStr: book.pages ? String(book.pages) : '',
-      publicationYearStr: book.publicationYear ? String(book.publicationYear) : '2026',
+      publicationYearStr: book.publicationYear ? String(book.publicationYear) : '',
       publisher: book.publisher || 'h1 Publishing',
       amazonUrl: book.amazonUrl || '',
       secondaryUrl: book.secondaryUrl || '',
@@ -701,6 +708,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     if (!trimmed) return;
     if (trimmed.length > 2000) {
       setErrorMsg('Image URL must be 2,000 characters or fewer.');
+      return;
+    }
+    if (!isUsableImage(trimmed)) {
+      setErrorMsg('Image address must start with https:// or be an uploaded image.');
       return;
     }
     if (form.images.length >= 10) {
@@ -795,6 +806,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       );
       return;
     }
+    const slugOwner = findBookUsingSlug(products, cleanedSlug, editingId);
+    if (slugOwner) {
+      setErrorMsg(
+        `"${slugOwner.title}" already uses the web link /books/${cleanedSlug}. Please choose a different one.`
+      );
+      return;
+    }
     if (!form.description.trim()) {
       setErrorMsg('Book description is required.');
       return;
@@ -817,6 +835,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     if (resolvedImages.length === 0) {
       setErrorMsg('Please upload or attach at least one cover or hero image.');
+      return;
+    }
+    const invalidImageField = [
+      ['Hero background', form.heroBackgroundImage],
+      ['Hero book page', form.heroPageImage],
+      ['Hero book cover', form.heroCoverImage],
+    ].find(([, value]) => !isUsableImage(value));
+    if (invalidImageField) {
+      setErrorMsg(
+        `${invalidImageField[0]} image address must start with https:// or be an uploaded image.`
+      );
+      return;
+    }
+    const invalidLink = [
+      [settingsForm.amazonLabel.trim() || 'Amazon', form.amazonUrl],
+      [settingsForm.secondaryLabel.trim() || 'Secondary retailer', form.secondaryUrl],
+      ...form.buyLinks.map((item) => [item.label.trim() || 'Additional store', item.url]),
+    ].find(([, value]) => !isUsableLink(value));
+    if (invalidLink) {
+      setErrorMsg(`The "${invalidLink[0]}" link is not a valid web address (https://...).`);
       return;
     }
     if (parsedPages !== undefined && (!Number.isInteger(parsedPages) || parsedPages < 1 || parsedPages > 10000)) {
@@ -966,6 +1004,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
+  const ensureSettingsReady = async (): Promise<boolean> => {
+    if (settingsReady) return true;
+    try {
+      await onReloadSettings();
+      setErrorMsg(
+        'The latest saved settings have only just loaded, so nothing was saved. Please review them and save again.'
+      );
+    } catch {
+      setErrorMsg(
+        'Your current settings could not be loaded, so nothing was saved. Check your connection and try again.'
+      );
+    }
+    return false;
+  };
+
   const saveAllStorefront = async (overrides?: {
     carouselBookIds?: string[];
     homeCategoryOrder?: string[];
@@ -974,6 +1027,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setErrorMsg(null);
     setFeedback(null);
     setWriteDiagnostic(null);
+    if (!(await ensureSettingsReady())) return;
 
     if (settingsForm.amazonEnabled && !settingsForm.amazonLabel.trim()) {
       setErrorMsg('Primary retailer button label is required when enabled.');
@@ -1043,6 +1097,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setErrorMsg(null);
     setFeedback(null);
     setWriteDiagnostic(null);
+    if (!(await ensureSettingsReady())) return;
 
     const targetOrder = nextOrder ?? settingsForm.homeCategoryOrder;
     setSavingOrder(true);
@@ -1306,6 +1361,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setErrorMsg('Markdown content is required.');
       return;
     }
+    if (!isUsableImage(newsForm.coverImage)) {
+      setErrorMsg('Cover image address must start with https:// or be an uploaded image.');
+      return;
+    }
 
     const payload: NewsPostInput = {
       title: newsForm.title.trim(),
@@ -1473,7 +1532,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {!hasCloudProducts && (
+          {canSeedCatalog && (
             <button
               type="button"
               disabled={seeding}
@@ -1915,7 +1974,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <span>{uploadingHeroSlot === 'background' ? 'Uploading...' : 'Upload'}</span>
                     </button>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       maxLength={2000}
                       value={form.heroBackgroundImage}
                       onChange={(e) => setForm({ ...form, heroBackgroundImage: e.target.value })}
@@ -1977,7 +2037,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <span>{uploadingHeroSlot === 'page' ? 'Uploading...' : 'Upload'}</span>
                     </button>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       maxLength={2000}
                       value={form.heroPageImage}
                       onChange={(e) => setForm({ ...form, heroPageImage: e.target.value })}
@@ -2039,7 +2100,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <span>{uploadingHeroSlot === 'cover' ? 'Uploading...' : 'Upload'}</span>
                     </button>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       maxLength={2000}
                       value={form.heroCoverImage}
                       onChange={(e) => setForm({ ...form, heroCoverImage: e.target.value })}
@@ -2911,6 +2973,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         <section aria-label="Catalog Inventory" className="bg-white border border-[#E5E1D8] rounded-xl overflow-hidden">
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-[#ECE8DF]">
+            {products.length === 0 && (
+              <p className="py-10 px-4 text-center text-sm text-[#6B665D]">
+                No books yet. Use Add Product to create your first one.
+              </p>
+            )}
             {products.map((book) => (
               <div key={book.id} className="p-4 space-y-3">
                 <div className="flex items-start gap-3">
@@ -3016,6 +3083,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE8DF] text-sm">
+                {products.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-10 px-4 text-center text-[#6B665D]">
+                      No books yet. Use Add Product to create your first one.
+                    </td>
+                  </tr>
+                )}
                 {products.map((book) => (
                   <tr key={book.id} className="hover:bg-[#FAF8F4] transition-colors">
                     <td className="py-3.5 px-4">
@@ -4236,7 +4310,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              {!hasCloudNews && (
+              {canSeedNews && (
                 <button
                   type="button"
                   disabled={seedingNews}
@@ -4541,6 +4615,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           )}
 
           <div className="bg-white border border-[#E5E1D8] rounded-xl divide-y divide-[#ECE8DF]">
+            {newsPosts.length === 0 && (
+              <p className="p-8 text-center text-sm text-[#6B665D]">
+                No news posts yet. Use New Release Post to write your first one.
+              </p>
+            )}
             {newsPosts.map((post) => (
               <div
                 key={post.id}

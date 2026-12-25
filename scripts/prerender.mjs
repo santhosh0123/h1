@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import '../server/loadEnv.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,69 +28,26 @@ function resolveCanonicalOrigin() {
   return 'https://h1publishing.com';
 }
 
-function serializeSafeJsonForHtml(data) {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
-
-function stripMarkerSection(html, startMarker, endMarker) {
-  const startIdx = html.indexOf(startMarker);
-  if (startIdx === -1) return html;
-  const endIdx = html.indexOf(endMarker, startIdx + startMarker.length);
-  if (endIdx === -1) return html;
-  return html.slice(0, startIdx) + html.slice(endIdx + endMarker.length);
-}
-
-function applyGtmMarkers(html, pathname) {
-  const cleanPath = pathname.split(/[?#]/)[0].trim().toLowerCase();
-  const isAdminRoute = cleanPath === '/admin' || cleanPath.startsWith('/admin/');
-  const headStart = '<!--ssr-gtm-head-start-->';
-  const headEnd = '<!--ssr-gtm-head-end-->';
-  const bodyStart = '<!--ssr-gtm-body-start-->';
-  const bodyEnd = '<!--ssr-gtm-body-end-->';
-
-  if (isAdminRoute) {
-    return stripMarkerSection(
-      stripMarkerSection(html, headStart, headEnd),
-      bodyStart,
-      bodyEnd
-    );
+/**
+ * Pages built from missing data would go live without any books, so give Firestore a few
+ * chances and then fail the build, which leaves the previous deployment in place.
+ */
+async function loadStorefrontDataForBuild(ssrMod) {
+  const attempts = 3;
+  for (let attempt = 1; ; attempt += 1) {
+    const data = await ssrMod.loadStorefrontData();
+    if (ssrMod.isStorefrontDataComplete(data)) return data;
+    if (process.env.PRERENDER_ALLOW_OFFLINE === '1') {
+      console.warn('Prerendering without complete Firestore data (PRERENDER_ALLOW_OFFLINE=1).');
+      return data;
+    }
+    if (attempt === attempts) {
+      throw new Error(
+        'Could not load books, news and settings from Firestore. Try again, or set PRERENDER_ALLOW_OFFLINE=1 to build without them.'
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
   }
-  return html
-    .replace(headStart, '')
-    .replace(headEnd, '')
-    .replace(bodyStart, '')
-    .replace(bodyEnd, '');
-}
-
-function injectRouteHtml(template, appHtml, seoTagsHtml, initialData, routePath) {
-  let html = applyGtmMarkers(template, routePath);
-
-  const seoStartMarker = '<!--ssr-seo-start-->';
-  const seoEndMarker = '<!--ssr-seo-end-->';
-  const startIdx = html.indexOf(seoStartMarker);
-  const endIdx = html.indexOf(seoEndMarker);
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    html =
-      html.slice(0, startIdx) +
-      seoTagsHtml +
-      html.slice(endIdx + seoEndMarker.length);
-  }
-
-  if (html.includes('<!--ssr-outlet-->')) {
-    html = html.replace('<!--ssr-outlet-->', appHtml);
-  } else {
-    html = html.replace('<div id="root"></div>', `<div id="root">${appHtml}</div>`);
-  }
-
-  const serialized = serializeSafeJsonForHtml(initialData);
-  const dataScript = `<script id="h1-ssr-data" type="application/json">${serialized}</script>`;
-  html = html.replace('</body>', `${dataScript}\n  </body>`);
-  return html;
 }
 
 function escapeXml(value) {
@@ -133,43 +91,39 @@ async function run() {
   const canonicalOrigin = resolveCanonicalOrigin();
 
   // Fetch storefront + active book data once and reuse across all prerendered routes
-  const homeResult = await ssrMod.renderRequest('/', canonicalOrigin);
-  const sharedInitialData = homeResult.initialData;
-  const bookRoutes = await ssrMod.listBookRoutes(sharedInitialData);
+  const storefrontData = await loadStorefrontDataForBuild(ssrMod);
+  const catalogRoutes = ssrMod.listCatalogRoutes(storefrontData);
 
-  const staticRoutes = [
+  const publicRoutes = [
     '/',
     '/books',
     '/news',
     '/about',
     '/contact',
     '/terms',
-    '/admin',
-    ...bookRoutes,
+    ...catalogRoutes.books,
+    ...catalogRoutes.authors,
   ];
+  const privateRoutes = ['/account', '/admin'];
+  // Percent-encoded addresses are left to the live renderer: hosts disagree on how such files are named
+  const routesToWrite = [...publicRoutes, ...privateRoutes].filter(
+    (routePath) => !routePath.includes('%')
+  );
 
-  const uniqueRoutes = Array.from(new Set(staticRoutes));
-
-  for (const routePath of uniqueRoutes) {
-    const rendered =
-      routePath === '/'
-        ? homeResult
-        : await ssrMod.renderRequest(routePath, canonicalOrigin, sharedInitialData);
-    const html = injectRouteHtml(
+  for (const routePath of routesToWrite) {
+    const page = await ssrMod.renderPage(
+      routePath,
+      canonicalOrigin,
       baseTemplate,
-      rendered.appHtml,
-      rendered.seoTagsHtml,
-      sharedInitialData,
-      routePath
+      storefrontData
     );
     const outFile = routeToOutputFile(routePath);
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    fs.writeFileSync(outFile, html, 'utf-8');
+    fs.writeFileSync(outFile, page.html, 'utf-8');
   }
 
-  // Generate sitemap.xml for all public prerendered routes
+  // Generate sitemap.xml for all public routes
   const lastMod = new Date().toISOString().slice(0, 10);
-  const publicRoutes = uniqueRoutes.filter((r) => r !== '/admin');
   const sitemapXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
@@ -183,7 +137,7 @@ async function run() {
   fs.writeFileSync(path.resolve(distDir, 'sitemap.xml'), sitemapXml, 'utf-8');
 
   console.log(
-    `Prerendered ${uniqueRoutes.length} routes (${bookRoutes.length} book pages) for ${canonicalOrigin}`
+    `Prerendered ${routesToWrite.length} routes (${catalogRoutes.books.length} book pages) for ${canonicalOrigin}`
   );
 }
 

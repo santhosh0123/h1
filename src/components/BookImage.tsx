@@ -35,7 +35,8 @@ export const BookImage: React.FC<BookImageProps> = ({
   className = 'w-full h-full object-cover',
   priority = false,
 }) => {
-  const [hasError, setHasError] = useState(false);
+  // Remember which address failed, so a corrected image gets a fresh attempt
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const safeSrc = sanitizeImageUrl(src);
 
   if (safeSrc.startsWith('plate://')) {
@@ -152,7 +153,7 @@ export const BookImage: React.FC<BookImageProps> = ({
     );
   }
 
-  if (hasError || !safeSrc) {
+  if (!safeSrc || failedSrc === safeSrc) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-[#F3F1EC] text-[#5A5751] p-6 text-center ${className}`}
@@ -171,7 +172,7 @@ export const BookImage: React.FC<BookImageProps> = ({
       alt={alt}
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}
-      onError={() => setHasError(true)}
+      onError={() => setFailedSrc(safeSrc)}
       className={className}
     />
   );

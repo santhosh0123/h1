@@ -3,37 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { NextFunction, Request, Response } from 'express';
-import type { InitialStorefrontData } from './src/types/store.ts';
+import './server/loadEnv.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+// "--production" does the same as NODE_ENV=production but works in every shell, Windows included
+if (process.argv.includes('--production')) {
+  process.env.NODE_ENV = 'production';
+}
 const isProduction = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT) || 3000;
 
-interface SsrRenderResult {
-  appHtml: string;
-  seoTagsHtml: string;
-  initialData: InitialStorefrontData;
-}
-
-interface StoredMediaAsset {
-  contentType: string;
-  buffer: Buffer;
-}
-
-interface SsrRenderModule {
-  renderRequest: (url: string, origin: string) => Promise<SsrRenderResult>;
-  getMediaAsset: (mediaId: string) => Promise<StoredMediaAsset | null>;
-}
-
-function serializeSafeJsonForHtml(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
+type SsrModule = typeof import('./src/entry-server.tsx');
 
 const CONFIGURED_ORIGIN = (() => {
   const candidate = (
@@ -102,75 +83,6 @@ function applySecurityHeaders(_req: Request, res: Response, next: NextFunction) 
   next();
 }
 
-function stripMarkerSection(html: string, startMarker: string, endMarker: string): string {
-  const startIdx = html.indexOf(startMarker);
-  if (startIdx === -1) return html;
-  const endIdx = html.indexOf(endMarker, startIdx + startMarker.length);
-  if (endIdx === -1) return html;
-  return html.slice(0, startIdx) + html.slice(endIdx + endMarker.length);
-}
-
-function applySsrGtmBlocks(html: string, pathname: string): string {
-  const cleanPath = pathname.split(/[?#]/)[0].trim().toLowerCase();
-  const isAdminRoute = cleanPath === '/admin' || cleanPath.startsWith('/admin/');
-
-  const headStart = '<!--ssr-gtm-head-start-->';
-  const headEnd = '<!--ssr-gtm-head-end-->';
-  const bodyStart = '<!--ssr-gtm-body-start-->';
-  const bodyEnd = '<!--ssr-gtm-body-end-->';
-
-  if (isAdminRoute) {
-    return stripMarkerSection(
-      stripMarkerSection(html, headStart, headEnd),
-      bodyStart,
-      bodyEnd
-    );
-  }
-  return html
-    .replace(headStart, '')
-    .replace(headEnd, '')
-    .replace(bodyStart, '')
-    .replace(bodyEnd, '');
-}
-
-function injectSsrIntoHtml(
-  template: string,
-  appHtml: string,
-  seoTagsHtml: string,
-  initialData: InitialStorefrontData,
-  pathname: string
-): string {
-  let html = applySsrGtmBlocks(template, pathname);
-
-  const seoStartMarker = '<!--ssr-seo-start-->';
-  const seoEndMarker = '<!--ssr-seo-end-->';
-  const startIdx = html.indexOf(seoStartMarker);
-  const endIdx = html.indexOf(seoEndMarker);
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    html =
-      html.slice(0, startIdx) +
-      seoTagsHtml +
-      html.slice(endIdx + seoEndMarker.length);
-  } else {
-    html = html.replace(
-      /<title>[\s\S]*?<script\s+id="h1-seo-jsonld"[^>]*>[\s\S]*?<\/script>/i,
-      seoTagsHtml
-    );
-  }
-
-  if (html.includes('<!--ssr-outlet-->')) {
-    html = html.replace('<!--ssr-outlet-->', appHtml);
-  } else {
-    html = html.replace('<div id="root"></div>', `<div id="root">${appHtml}</div>`);
-  }
-
-  const serialized = serializeSafeJsonForHtml(initialData);
-  const dataScript = `<script id="h1-ssr-data" type="application/json">${serialized}</script>`;
-  html = html.replace('</body>', `${dataScript}\n  </body>`);
-
-  return html;
-}
-
 async function createAppServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -185,7 +97,7 @@ async function createAppServer() {
   const prodTemplate = isProduction
     ? fs.readFileSync(prodTemplatePath, 'utf-8')
     : '';
-  let prodSsrModule: SsrRenderModule | null = null;
+  let prodSsrModule: SsrModule | null = null;
   let vite: Awaited<ReturnType<typeof import('vite')['createServer']>> | null = null;
 
   if (!isProduction) {
@@ -199,24 +111,26 @@ async function createAppServer() {
     app.use(
       express.static(distDir, {
         index: false,
+        // Prerendered folders like dist/books must not turn /books into /books/
+        redirect: false,
         maxAge: '1h',
       })
     );
   }
 
-  const loadServerModule = async (): Promise<SsrRenderModule> => {
+  const loadServerModule = async (): Promise<SsrModule> => {
     if (isProduction) {
       if (!prodSsrModule) {
         const entryUrl = pathToFileURL(
           path.resolve(__dirname, 'dist-ssr/entry-server.js')
         ).href;
-        prodSsrModule = (await import(entryUrl)) as SsrRenderModule;
+        prodSsrModule = (await import(entryUrl)) as SsrModule;
       }
       return prodSsrModule;
     }
     return (await vite!.ssrLoadModule(
       '/src/entry-server.tsx'
-    )) as SsrRenderModule;
+    )) as SsrModule;
   };
 
   app.get('/media/:mediaId', async (req: Request, res: Response) => {
@@ -269,25 +183,15 @@ async function createAppServer() {
       const renderMod = await loadServerModule();
 
       const origin = getRequestOrigin(req);
-      const { appHtml, seoTagsHtml, initialData } = await renderMod.renderRequest(
-        url,
-        origin
-      );
-      const finalHtml = injectSsrIntoHtml(
-        templateHtml,
-        appHtml,
-        seoTagsHtml,
-        initialData,
-        cleanPath
-      );
+      const page = await renderMod.renderPage(url, origin, templateHtml);
 
       res
-        .status(200)
+        .status(page.status)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache',
         })
-        .end(finalHtml);
+        .end(page.html);
     } catch (err) {
       if (vite && err instanceof Error) {
         vite.ssrFixStacktrace(err);

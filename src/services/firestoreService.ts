@@ -264,8 +264,7 @@ export async function checkIsAdmin(
 export async function fetchAllUsersAdmin(): Promise<UserAccount[]> {
   const path = 'users';
   try {
-    const q = query(collection(db, path), limit(50));
-    const snap = await getDocs(q);
+    const snap = await getDocs(collection(db, path));
     return snap.docs.map((d) => mapUserDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -275,8 +274,7 @@ export async function fetchAllUsersAdmin(): Promise<UserAccount[]> {
 export async function fetchAllAdmins(): Promise<AdminRecord[]> {
   const path = 'admins';
   try {
-    const q = query(collection(db, path), limit(50));
-    const snap = await getDocs(q);
+    const snap = await getDocs(collection(db, path));
     return snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       return {
@@ -316,11 +314,7 @@ export async function revokeAdminRole(uid: string): Promise<void> {
 export async function fetchPublicProducts(): Promise<BookProduct[]> {
   const path = 'products';
   try {
-    const q = query(
-      collection(db, path),
-      where('isActive', '==', true),
-      limit(50)
-    );
+    const q = query(collection(db, path), where('isActive', '==', true));
     const snap = await getDocs(q);
     return snap.docs.map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
@@ -331,8 +325,7 @@ export async function fetchPublicProducts(): Promise<BookProduct[]> {
 export async function fetchAllProductsAdmin(): Promise<BookProduct[]> {
   const path = 'products';
   try {
-    const q = query(collection(db, path), limit(50));
-    const snap = await getDocs(q);
+    const snap = await getDocs(collection(db, path));
     return snap.docs.map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -580,15 +573,20 @@ function sanitizeSocialUrl(raw: string): string {
   return sanitizeExternalHttpUrl(raw, 600);
 }
 
+/**
+ * Returns the defaults only when no settings have been saved yet. Read failures throw, so that
+ * defaults are never mistaken for the real settings and saved over them.
+ */
 export async function fetchStorefrontSettings(): Promise<StorefrontSettings> {
+  const path = 'settings/storefront';
   try {
     const snap = await getDoc(doc(db, 'settings', 'storefront'));
     if (!snap.exists()) {
       return DEFAULT_STOREFRONT_SETTINGS;
     }
     return mapStorefrontSettingsData(snap.data() as Record<string, unknown>);
-  } catch {
-    return DEFAULT_STOREFRONT_SETTINGS;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
@@ -1265,8 +1263,9 @@ export async function saveStorefrontSettings(
     if (snap.exists()) {
       existingData = snap.data() as Record<string, unknown>;
     }
-  } catch {
-    existingData = null;
+  } catch (error) {
+    // Without the current document, saving would replace all of it: stop instead
+    throwStorefrontFirestoreError(error, OperationType.GET, path, ctx, null);
   }
 
   if (existingData) {
@@ -1418,11 +1417,7 @@ function buildNewsPayload(input: NewsPostInput) {
 export async function fetchPublicNews(): Promise<NewsPost[]> {
   const path = 'news';
   try {
-    const q = query(
-      collection(db, path),
-      where('isPublished', '==', true),
-      limit(30)
-    );
+    const q = query(collection(db, path), where('isPublished', '==', true));
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => mapNewsDoc(d.id, d.data() as Record<string, unknown>))
@@ -1435,8 +1430,7 @@ export async function fetchPublicNews(): Promise<NewsPost[]> {
 export async function fetchAllNewsAdmin(): Promise<NewsPost[]> {
   const path = 'news';
   try {
-    const q = query(collection(db, path), limit(50));
-    const snap = await getDocs(q);
+    const snap = await getDocs(collection(db, path));
     return snap.docs
       .map((d) => mapNewsDoc(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.publishedDate.localeCompare(a.publishedDate));

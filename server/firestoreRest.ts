@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import bundledFirebaseConfig from '../firebase-applet-config.json';
 import { DEFAULT_STOREFRONT_SETTINGS } from '../src/data/defaults';
 import {
   mapNewsDoc,
@@ -37,10 +38,11 @@ interface FirestoreDocument {
 
 function readFirebaseConfig(): FirebaseAppletConfig | null {
   try {
+    // Serverless hosts do not ship the JSON file next to the bundle, so fall back to the built-in copy
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return null;
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const parsed = JSON.parse(raw) as FirebaseAppletConfig;
+    const parsed: FirebaseAppletConfig = fs.existsSync(configPath)
+      ? (JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseAppletConfig)
+      : bundledFirebaseConfig;
     if (
       !parsed.projectId ||
       parsed.projectId === 'remixed-project-id' ||
@@ -131,10 +133,11 @@ async function fetchPublicSettingsRest(
   }
 }
 
+/** Resolves to null when the catalog could not be read, so callers can tell that from "no books". */
 async function fetchPublicProductsRest(
   baseUrl: string,
   apiKeyQuery: string
-): Promise<BookProduct[]> {
+): Promise<BookProduct[] | null> {
   try {
     const res = await fetchJsonWithTimeout(
       `${baseUrl}/documents:runQuery${apiKeyQuery}`,
@@ -151,14 +154,13 @@ async function fetchPublicProductsRest(
                 value: { booleanValue: true },
               },
             },
-            limit: 50,
           },
         }),
       }
     );
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
-    if (!Array.isArray(rows)) return [];
+    if (!Array.isArray(rows)) return null;
     return rows
       .filter((row) => Boolean(row.document?.fields))
       .map((row) => {
@@ -166,14 +168,15 @@ async function fetchPublicProductsRest(
         return mapProductDoc(extractDocId(doc.name), decodeFirestoreFields(doc.fields));
       });
   } catch {
-    return [];
+    return null;
   }
 }
 
+/** Resolves to null when news could not be read, so callers can tell that from "no news". */
 async function fetchPublicNewsRest(
   baseUrl: string,
   apiKeyQuery: string
-): Promise<NewsPost[]> {
+): Promise<NewsPost[] | null> {
   try {
     const res = await fetchJsonWithTimeout(
       `${baseUrl}/documents:runQuery${apiKeyQuery}`,
@@ -190,14 +193,13 @@ async function fetchPublicNewsRest(
                 value: { booleanValue: true },
               },
             },
-            limit: 30,
           },
         }),
       }
     );
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
-    if (!Array.isArray(rows)) return [];
+    if (!Array.isArray(rows)) return null;
     return rows
       .filter((row) => Boolean(row.document?.fields))
       .map((row) => {
@@ -206,7 +208,7 @@ async function fetchPublicNewsRest(
       })
       .sort((a, b) => b.publishedDate.localeCompare(a.publishedDate));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -217,8 +219,10 @@ export async function fetchSsrStorefrontData(): Promise<InitialStorefrontData> {
     return {
       products: [],
       hasCloudProducts: false,
+      productsLoaded: true,
       news: [],
       hasCloudNews: false,
+      newsLoaded: true,
       settings: DEFAULT_STOREFRONT_SETTINGS,
       settingsLoaded: true,
       ssrYear,
@@ -240,10 +244,12 @@ export async function fetchSsrStorefrontData(): Promise<InitialStorefrontData> {
   ]);
 
   return {
-    products,
-    hasCloudProducts: products.length > 0,
-    news,
-    hasCloudNews: news.length > 0,
+    products: products ?? [],
+    hasCloudProducts: Boolean(products?.length),
+    productsLoaded: products !== null,
+    news: news ?? [],
+    hasCloudNews: Boolean(news?.length),
+    newsLoaded: news !== null,
     settings: settingsResult.settings,
     settingsLoaded: settingsResult.loaded,
     ssrYear,
@@ -325,38 +331,37 @@ export async function fetchMediaAssetRest(
     ? `?key=${encodeURIComponent(config.apiKey)}`
     : '';
 
-  try {
-    const res = await fetchJsonWithTimeout(
-      `${baseUrl}/documents/media/${encodeURIComponent(mediaId)}${apiKeyQuery}`,
-      { method: 'GET' },
-      6000
-    );
-    if (!res.ok) return null;
+  const res = await fetchJsonWithTimeout(
+    `${baseUrl}/documents/media/${encodeURIComponent(mediaId)}${apiKeyQuery}`,
+    { method: 'GET' },
+    6000
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Media lookup failed with status ${res.status}.`);
+  }
 
-    const doc = (await res.json()) as FirestoreDocument;
-    if (!doc.fields) return null;
-    const data = decodeFirestoreFields(doc.fields);
-    const contentType =
-      typeof data.contentType === 'string' ? data.contentType.toLowerCase() : '';
-    const dataBase64 = typeof data.dataBase64 === 'string' ? data.dataBase64 : '';
-    if (
-      !ALLOWED_MEDIA_CONTENT_TYPES.has(contentType) ||
-      !dataBase64 ||
-      dataBase64.length > 920000
-    ) {
-      return null;
-    }
-    const buffer = Buffer.from(dataBase64, 'base64');
-    if (
-      buffer.length === 0 ||
-      buffer.length > MAX_MEDIA_BYTES ||
-      !matchesImageMagicBytes(contentType, buffer)
-    ) {
-      return null;
-    }
-
-    return { contentType, buffer };
-  } catch {
+  const doc = (await res.json()) as FirestoreDocument;
+  if (!doc.fields) return null;
+  const data = decodeFirestoreFields(doc.fields);
+  const contentType =
+    typeof data.contentType === 'string' ? data.contentType.toLowerCase() : '';
+  const dataBase64 = typeof data.dataBase64 === 'string' ? data.dataBase64 : '';
+  if (
+    !ALLOWED_MEDIA_CONTENT_TYPES.has(contentType) ||
+    !dataBase64 ||
+    dataBase64.length > 920000
+  ) {
     return null;
   }
+  const buffer = Buffer.from(dataBase64, 'base64');
+  if (
+    buffer.length === 0 ||
+    buffer.length > MAX_MEDIA_BYTES ||
+    !matchesImageMagicBytes(contentType, buffer)
+  ) {
+    return null;
+  }
+
+  return { contentType, buffer };
 }

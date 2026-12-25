@@ -172,8 +172,12 @@ export interface StorefrontSettings {
 export interface InitialStorefrontData {
   products: BookProduct[];
   hasCloudProducts: boolean;
+  /** False when the catalog could not be read, as opposed to being genuinely empty. */
+  productsLoaded: boolean;
   news: NewsPost[];
   hasCloudNews: boolean;
+  /** False when news could not be read, as opposed to being genuinely empty. */
+  newsLoaded: boolean;
   settings: StorefrontSettings;
   settingsLoaded: boolean;
   ssrYear: number;
@@ -324,7 +328,8 @@ export type AppView =
   | 'terms'
   | 'product'
   | 'account'
-  | 'admin';
+  | 'admin'
+  | 'not-found';
 
 export function sanitizeBookSlug(raw: string): string {
   return raw
@@ -354,12 +359,37 @@ export function getBookSlug(book: Pick<BookProduct, 'id' | 'title' | 'slug'>): s
 }
 
 export function slugifyAuthorName(name: string): string {
+  const cleaned = name
+    .toLowerCase()
+    .trim()
+    // Apostrophes, plus the invisible joiners used in Indic scripts
+    .replace(/['’\u200B-\u200D\uFEFF]/g, '');
+
+  const isLatinOnly = !/(?!\p{Script=Latin})\p{L}/u.test(cleaned);
+  const slug = isLatinOnly
+    ? cleaned
+        .normalize('NFD')
+        .replace(/\p{M}+/gu, '')
+        .replace(/[^a-z0-9]+/g, '-')
+    : // Keep non-Latin names readable and distinct instead of collapsing them together
+      cleaned.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
+
+  return slug.replace(/^-+|-+$/g, '') || 'author';
+}
+
+export function getAuthorPath(authorSlug: string): string {
+  return `/contact/${encodeURIComponent(authorSlug)}`;
+}
+
+/** The book, other than `ignoreId`, whose page already lives at `/books/<slug>`. */
+export function findBookUsingSlug(
+  books: BookProduct[],
+  slug: string,
+  ignoreId?: string | null
+): BookProduct | null {
+  const target = slug.toLowerCase();
+  if (!target) return null;
   return (
-    name
-      .toLowerCase()
-      .trim()
-      .replace(/['’]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'author'
+    books.find((b) => b.id !== ignoreId && getBookSlug(b).toLowerCase() === target) ?? null
   );
 }
