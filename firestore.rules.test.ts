@@ -170,6 +170,68 @@ test('4. unknown fields are rejected on products and settings', async () => {
   await assertFails(setDoc(doc(admin(), 'products/new'), product({ hidden: true })));
   await assertFails(setDoc(doc(admin(), 'settings/storefront'), settings({ hidden: true })));
   await assertSucceeds(setDoc(doc(admin(), 'settings/storefront'), settings()));
+  const fullSettings = settings({
+    contactEmail: 'press@h1publishing.com',
+    instagramEnabled: true,
+    instagramUrl: 'https://instagram.com/h1publishing',
+    twitterEnabled: false,
+    twitterUrl: 'https://x.com/h1publishing',
+    youtubeEnabled: true,
+    youtubeUrl: 'https://youtube.com/@h1publishing',
+    facebookEnabled: true,
+    facebookUrl: 'https://facebook.com/h1publishing',
+    linkedinEnabled: false,
+    linkedinUrl: 'https://linkedin.com/company/h1',
+    threadsEnabled: false,
+    threadsUrl: 'https://threads.net/@h1',
+    tiktokEnabled: false,
+    tiktokUrl: 'https://tiktok.com/@h1',
+    pinterestEnabled: false,
+    pinterestUrl: 'https://pinterest.com/h1',
+    mastodonEnabled: false,
+    mastodonUrl: 'https://mastodon.social/@h1',
+    heroStyle: 'editorial',
+    heroScrim: 'balanced',
+    heroExploreLabel: 'Explore the Book',
+    heroExploreAction: 'scroll',
+    heroShowAuthorBtn: true,
+    heroAuthorBtnLabel: 'Meet the Author',
+    heroShowMoreBtn: true,
+    heroMoreBtnLabel: 'Buy Book',
+    heroShowMeta: true,
+    heroShowDescription: true,
+    carouselBookIds: ['active'],
+    homeCategoryOrder: ['Fiction'],
+    homeNewsletterEnabled: false,
+    homeNewsletterEyebrow: 'Press Dispatch',
+    homeNewsletterTitle: '',
+    homeNewsletterDescription: '',
+    homeNewsletterCtaLabel: 'Read Dispatch',
+    homeNewsletterNewsId: '',
+    homeNewsletterPosition: 'top',
+    footerBrandTitle: 'h1 Publishing',
+    footerTagline: 'Independent publishing',
+    footerShowNav: true,
+    footerNavLinks: [{ label: 'Home', target: 'home' }],
+    footerShowColumns: true,
+    footerColumns: [{ heading: 'Press', body: 'Notes' }],
+    footerShowSocial: true,
+    footerCopyright: '© {year} h1 Publishing',
+    termsEnabled: true,
+    termsRequiredForNewUsers: true,
+    termsTitle: 'Terms & Conditions',
+    termsContent: 'Terms body',
+    termsVersion: 1,
+    termsUpdatedDate: '2026-12-25',
+  });
+  await assertSucceeds(setDoc(doc(admin(), 'settings/storefront'), fullSettings));
+  await assertSucceeds(
+    updateDoc(doc(admin(), 'settings/storefront'), {
+      facebookEnabled: false,
+      facebookUrl: 'https://facebook.com/updated',
+      updatedAt: serverTimestamp(),
+    })
+  );
 });
 
 test('5. the offer price cannot exceed the regular price', async () => {

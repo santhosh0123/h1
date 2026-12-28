@@ -1269,13 +1269,25 @@ export async function saveStorefrontSettings(
   }
 
   if (existingData) {
+    const normalizeForCompare = (val: unknown): unknown => {
+      if (Array.isArray(val)) return val.map(normalizeForCompare);
+      if (val && typeof val === 'object') {
+        const sorted: Record<string, unknown> = {};
+        for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+          sorted[k] = normalizeForCompare((val as Record<string, unknown>)[k]);
+        }
+        return sorted;
+      }
+      return val;
+    };
     const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
     const changedKeys: string[] = [];
     for (const [key, value] of Object.entries(payload)) {
       if (key === 'updatedAt') continue;
       if (
         !(key in existingData) ||
-        JSON.stringify(existingData[key]) !== JSON.stringify(value)
+        JSON.stringify(normalizeForCompare(existingData[key])) !==
+          JSON.stringify(normalizeForCompare(value))
       ) {
         patch[key] = value;
         changedKeys.push(key);
