@@ -81,9 +81,12 @@ function mapSettings(productId: string, data: Record<string, unknown>): EbookSet
 }
 
 function requireUid(): string {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Please sign in first.');
-  return uid;
+  const user = auth.currentUser;
+  if (!user?.uid) throw new Error('Please sign in first.');
+  if (!user.emailVerified) {
+    throw new Error('Please sign in with a verified admin account first.');
+  }
+  return user.uid;
 }
 
 export async function fetchEbookSettings(productId: string): Promise<EbookSettings | null> {
@@ -146,7 +149,7 @@ async function deletePagesFrom(
     await deleteDoc(doc(db, 'ebooks', productId, 'pages', pageDocId(p)));
   }
   const pages = collection(db, 'ebooks', productId, 'pages');
-  for (;;) {
+  for (; ;) {
     const snap = await getDocs(query(pages, where('page', '>=', Math.max(1, firstPage)), limit(10)));
     if (snap.empty) return;
     await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
@@ -273,19 +276,21 @@ export async function grantEbookAccess(
   reader: { uid: string; email: string },
   productId: string
 ): Promise<void> {
+  const grantedBy = requireUid();
   const ref = doc(db, 'users', reader.uid, 'ebookAccess', productId);
   // Grants cannot be edited, so granting twice is a no-op rather than an error
   if ((await getDoc(ref)).exists()) return;
   await setDoc(ref, {
     productId,
     uid: reader.uid,
-    email: reader.email,
+    email: reader.email.trim(),
     source: 'manual',
-    grantedBy: requireUid(),
+    grantedBy,
     grantedAt: serverTimestamp(),
   });
 }
 
 export async function revokeEbookAccess(uid: string, productId: string): Promise<void> {
+  requireUid();
   await deleteDoc(doc(db, 'users', uid, 'ebookAccess', productId));
 }

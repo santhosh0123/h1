@@ -47,14 +47,13 @@ export const AdminEbookPanel: React.FC<AdminEbookPanelProps> = ({
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [s, allGrants] = await Promise.all([
-        fetchEbookSettings(productId),
-        fetchAllEbookGrantsAdmin(),
-      ]);
+      const s = await fetchEbookSettings(productId);
       setSettings(s);
       setPriceStr(s && s.price > 0 ? String(s.price) : '');
       setCurrency(s?.currency ?? 'USD');
+      const allGrants = await fetchAllEbookGrantsAdmin();
       setGrants(allGrants.filter((g) => g.productId === productId));
     } catch (err) {
       setError(formatErrorMessage(err, 'Could not load the digital edition.'));
